@@ -4,7 +4,7 @@
 
 **Plugin Engine** is Moonrise Studios' modular toolkit for building modern Paper plugins. It packages the practical systems that Minecraft projects need most - commands, schedulers, GUIs, messaging, configuration, jobs, and utility helpers - into a reusable engineering layer that speeds up delivery without sacrificing code quality.
 
-Built to work alongside Moss, Plugin Engine gives teams a higher-level application layer on top of the dependency injection and lifecycle foundation, turning repeated plugin patterns into maintained shared infrastructure.
+Plugin Engine's platform modules require [Moss](https://github.com/moonrise-studios/moss) at runtime for component discovery, dependency injection, and lifecycle callbacks.
 
 ## Why It Exists
 

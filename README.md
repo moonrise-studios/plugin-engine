@@ -2,6 +2,8 @@
 
 A Java 21 library for building Minecraft Paper, BungeeCord, and Velocity plugins with reusable building blocks for commands, scheduling, GUIs, messaging, universal toasts, configuration, and utility helpers.
 
+The platform modules require [Moss](https://github.com/moonrise-studios/moss) at runtime. Moss creates the Spring context, discovers plugin components, and calls their lifecycle hooks.
+
 Source repo: https://github.com/moonrise-studios/plugin-engine  
 Organization: https://github.com/moonrise-studios
 
@@ -36,6 +38,16 @@ needed. Older releases and snapshots remain on the Moonrise Maven repository
 (`https://repo.moonrise.gg/repository/maven-releases/` and `.../maven-snapshots/`); add it only to consume one of
 those.
 
+### Moss runtime
+
+Plugin Engine 1.10.2 uses Moss 1.2.3. Declare the matching artifact from the `gg.moonrise.moss` group in your build and make it available to your plugin at runtime.
+
+| Platform | Moss artifact | Runtime setup |
+| --- | --- | --- |
+| Paper | `moss-paper` | Configure [`PaperPluginLoader`](#runtime-libraries-paper) to resolve it at startup. Use `compileOnly` in Gradle or `provided` in Maven with this loader. |
+| BungeeCord | `moss-bungeecord` | Use `implementation` in Gradle or Maven’s default scope and bundle it in your shaded plugin JAR. |
+| Velocity | `moss-velocity` | Use `implementation` in Gradle or Maven’s default scope and bundle it in your shaded plugin JAR. |
+
 ### Gradle (Kotlin DSL)
 
 ```kotlin
@@ -45,15 +57,13 @@ repositories {
 
 dependencies {
     implementation("gg.moonrise.engine:plugin-engine-paper:1.10.2")
-    // or: implementation("gg.moonrise.engine:plugin-engine-bungeecord:1.10.2")
-    // or: implementation("gg.moonrise.engine:plugin-engine-velocity:1.10.2")
-    // or: implementation("gg.moonrise.engine:plugin-engine-common:1.10.2")
+    compileOnly("gg.moonrise.moss:moss-paper:1.2.3") // Supplied by PaperPluginLoader
 }
 ```
 
 ### Maven
 
-Maven Central is Maven's default repository, so only the dependency is needed:
+For a Paper plugin using `PaperPluginLoader`, declare these dependencies from Maven Central.
 
 ```xml
 <dependencies>
@@ -62,21 +72,27 @@ Maven Central is Maven's default repository, so only the dependency is needed:
         <artifactId>plugin-engine-paper</artifactId>
         <version>1.10.2</version>
     </dependency>
-    <!-- or: gg.moonrise.engine:plugin-engine-bungeecord:1.10.2 -->
-    <!-- or: gg.moonrise.engine:plugin-engine-velocity:1.10.2 -->
+    <dependency>
+        <groupId>gg.moonrise.moss</groupId>
+        <artifactId>moss-paper</artifactId>
+        <version>1.2.3</version>
+        <scope>provided</scope>
+    </dependency>
 </dependencies>
 ```
 
 ### Runtime libraries (Paper)
 
-`PaperPluginLoader` resolves the engine's runtime libraries (Spring, Moss, ConfigLib, Cloud) and the plugin's
+`PaperPluginLoader` resolves `gg.moonrise.moss:moss-paper:1.2.3`, the other Engine runtime libraries, and the plugin's
 `libraries()` at server start from Maven Central only, through Paper's Central mirror
 (`PAPER_DEFAULT_CENTRAL_REPOSITORY` or Google's mirror). A plugin that needs a library from another repository
 adds that repository in `addLibraries(MavenLibraryResolver)`.
 
 ## Quick start (Paper plugins)
 
-### 1) Extend `PaperPlugin`
+### Extend `PaperPlugin`
+
+Start with an empty subclass. In a typical Paper plugin, `onEnable()` constructs services and registers listeners. Plugin Engine puts that wiring in the base class and Moss context. Put services and Bukkit listeners in `@SpringComponent` classes under the main class’s package and inject their dependencies through constructors.
 
 ```java
 package com.example;
@@ -87,9 +103,13 @@ public final class ExamplePlugin extends PaperPlugin {
 }
 ```
 
-`PaperPlugin` initializes scheduler and MiniMessage utilities for you and exposes the shared `Plugin` contract (`directory()`, `fetchBeans(...)`).
+`PaperPlugin` initializes the scheduler and MiniMessage, registers listener beans during enable, and exposes `directory()` and `fetchBeans(...)`. Keep the [loader entry](#runtime-libraries-paper) in `paper-plugin.yml`. Let Engine register your listener beans once.
+
+Use `Enableable` for component startup and `Disableable` for cleanup. If you need to register extra beans, override `loadInitialComponents()` and call the superclass before adding them. Keep the matching superclass call in platform lifecycle overrides so Engine runs its startup and shutdown work.
 
 ## Quick start (BungeeCord plugins)
+
+Start with an empty subclass and point the plugin descriptor at it.
 
 ```java
 package com.example;
@@ -106,11 +126,13 @@ public final class ExampleProxyPlugin extends BungeePlugin {
 
 Velocity injects the proxy and plugin-owned data directory into your concrete plugin. Pass both to `VelocityPlugin` so Spring components can safely use `directory()` during initialization:
 
-Your plugin build must also declare Velocity API as both `compileOnly` and `annotationProcessor` so Velocity generates its plugin metadata:
+Keep the constructor limited to forwarding those values. Moss initializes components during `ProxyInitializeEvent`. Use an `Enableable` bean for work that needs the initialized proxy.
+
+Declare the Velocity API as both `compileOnly` and `annotationProcessor` so Velocity generates the plugin metadata.
 
 ```kotlin
 dependencies {
-    implementation("gg.moonrise.engine:plugin-engine-velocity:1.10.1")
+    implementation("gg.moonrise.engine:plugin-engine-velocity:1.10.2")
     implementation("gg.moonrise.moss:moss-velocity:1.2.3")
     implementation("org.springframework:spring-context:6.2.13")
     implementation("org.incendo:cloud-annotations:2.0.0")
@@ -175,7 +197,9 @@ after these for dependencies that need a custom `Dependency`.
 
 ## Commands
 
-`paper` includes `PaperCommandRegistry`, which auto-discovers Spring beans implementing `CloudCommand` and `CloudArgument`.
+Each command registry must be a bean for annotated commands to register. When the registry is outside the component scan, register it once in `loadInitialComponents()` after the superclass call. Use `PaperCommandRegistry`, `BungeeCordCommandRegistry`, or `VelocityCommandRegistry` for your platform.
+
+`PaperCommandRegistry` reads Cloud annotations from Spring beans implementing `PaperCommand` and registers `CloudArgument` parser beans.
 
 ```java
 package com.example.command;

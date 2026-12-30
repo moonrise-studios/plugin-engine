@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -112,6 +113,25 @@ final class Reporter {
             if (!closed) warn("Telemetry is off: could not use its configuration", e);
         }
         return false;
+    }
+
+    /**
+     * Waits until the server runs a first task, so that a slow start does not cost the first report. Closing interrupts
+     * it.
+     */
+    void awaitServer() {
+        CountDownLatch reached = new CountDownLatch(1);
+        try {
+            settings.serverExecutor().execute(reached::countDown);
+            if (reached.await(settings.serverTimeout().toNanos(), TimeUnit.NANOSECONDS)) return;
+
+            settings.logger().log(System.Logger.Level.INFO, "Telemetry waits for the server to run its first task", null);
+            reached.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException e) {
+            // Closed while waiting. Otherwise the first report runs into the same problem and logs it.
+        }
     }
 
     /**
@@ -239,6 +259,8 @@ final class Reporter {
 
     /**
      * Reads the server on the calling thread.
+     *
+     * @return null when it could not be read or the plugin is still loading
      */
     PlatformSnapshot finalPlatform() {
         try {

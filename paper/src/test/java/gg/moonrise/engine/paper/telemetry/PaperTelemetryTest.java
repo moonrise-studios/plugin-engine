@@ -4,6 +4,7 @@ import gg.moonrise.engine.paper.telemetry.example.ExamplePlugin;
 import gg.moonrise.engine.telemetry.ReportResult;
 import gg.moonrise.engine.telemetry.ReportResult.Status;
 import gg.moonrise.engine.telemetry.Telemetry;
+import gg.moonrise.engine.telemetry.TelemetryBuilder;
 import gg.moonrise.engine.telemetry.TelemetryConsent;
 import gg.moonrise.moss.paper.MossPaper;
 import io.papermc.paper.plugin.configuration.PluginMeta;
@@ -31,13 +32,20 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Timeout(30)
@@ -86,6 +94,82 @@ class PaperTelemetryTest {
         assertTrue(first.contains("{\"enabled\":1}"), first);
         assertTrue(reports.getLast().contains("{\"disabled\":1}"), reports.getLast());
         assertFalse(telemetry.isEnabled());
+    }
+
+    @Test
+    void theFirstReportWaitsUntilTheEnginePluginIsEnabled() throws Exception {
+        JavaPlugin plugin = new ExampleLoader(server, dataFolder).load();
+        plugin.onLoad();
+        BlockingQueue<ReportResult> results = new LinkedBlockingQueue<>();
+        List<Thread> readers = new CopyOnWriteArrayList<>();
+        // The interval is ten minutes, so a failed first attempt would never be repeated here.
+        Telemetry telemetry = whileLoading(plugin).onResult(results::add).start();
+        telemetry.gauge("g", () -> {
+            readers.add(Thread.currentThread());
+            return 1;
+        });
+        CompletableFuture<ReportResult> request = MossPaper.CONTEXT.getBean(Telemetry.class).reportNow();
+
+        assertNull(results.poll(300, TimeUnit.MILLISECONDS));
+        assertFalse(request.isDone());
+
+        plugin.setEnabled(true);
+        while (results.isEmpty() || !request.isDone()) {
+            server.getScheduler().performOneTick();
+            Thread.sleep(1);
+        }
+        assertEquals(Status.RETRYING, results.remove().status());
+        assertEquals(Status.RETRYING, request.join().status());
+        assertEquals(List.of(Thread.currentThread()), readers);
+
+        telemetry.close();
+        plugin.setEnabled(false);
+    }
+
+    @Test
+    void closingBeforeTheEnginePluginIsEnabledReadsNothing() throws Exception {
+        JavaPlugin plugin = new ExampleLoader(server, dataFolder).load();
+        plugin.onLoad();
+        List<Object> events = new CopyOnWriteArrayList<>();
+        Telemetry telemetry = whileLoading(plugin).onResult(events::add).start();
+        telemetry.counts("n", () -> {
+            events.add("read");
+            return Map.of("a", 1);
+        });
+        Telemetry bean = MossPaper.CONTEXT.getBean(Telemetry.class);
+        CompletableFuture<ReportResult> request = telemetry.reportNow();
+        assertTrue(telemetry.ready().get());
+        assertTrue(bean.ready().get());
+
+        telemetry.close();
+        // Spring does this too when another bean fails to load.
+        MossPaper.CONTEXT.close();
+
+        assertEquals(Status.CLOSED, request.get().status());
+        assertTrue(telemetry.closeAsync().isDone(), "the telemetry thread has ended");
+        assertTrue(bean.closeAsync().isDone());
+        assertEquals(List.of(), events);
+        assertFalse(Files.exists(pendingReports(plugin)));
+        assertFalse(Files.exists(dataFolder.resolve("loading/telemetry/pending-reports.jsonl")));
+    }
+
+    @Test
+    void doesNotWaitWhenTheOwnerHasNotAgreed() throws Exception {
+        JavaPlugin plugin = new ExampleLoader(server, dataFolder).load();
+        plugin.onLoad();
+        Telemetry telemetry = whileLoading(plugin).consent(TelemetryConsent.OPT_IN).start();
+
+        assertFalse(telemetry.ready().get());
+        assertEquals(Status.DISABLED, telemetry.reportNow().get().status());
+        telemetry.closeAsync().get();
+        MossPaper.CONTEXT.close();
+    }
+
+    /** A second client of the plugin that is due at once, with files of its own. */
+    private TelemetryBuilder whileLoading(Plugin plugin) {
+        return PaperTelemetry.builder(plugin).endpoint("http://127.0.0.1:1").writeKey("example")
+                .consent(TelemetryConsent.OPT_OUT).initialDelay(Duration.ZERO).jitter(0)
+                .dataDirectory(dataFolder.resolve("loading"));
     }
 
     @Test

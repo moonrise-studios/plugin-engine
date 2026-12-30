@@ -100,7 +100,8 @@ public final class TelemetryBuilder {
 
     /**
      * Sets how to read the state of the server. Called through {@link #serverExecutor} and directly
-     * by {@link Telemetry#close()}.
+     * by {@link Telemetry#close()}. It may return null there while the plugin is still loading. The client then stops
+     * without reading hooks or saving new counts.
      *
      * @param platform reads the current state
      * @return this builder
@@ -113,6 +114,9 @@ public final class TelemetryBuilder {
     /**
      * Sets how to get to the thread that may use the server API. By default everything runs on the telemetry thread,
      * which suits proxies with a thread-safe API.
+     *
+     * <p>Nothing is sent or read by hooks until it has run a first, empty task. It is called on the telemetry thread and
+     * may block until the server accepts tasks. {@link Telemetry#close()} interrupts it.
      *
      * @param serverExecutor runs tasks on the server thread
      * @return this builder

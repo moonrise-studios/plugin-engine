@@ -28,13 +28,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -45,6 +48,7 @@ import java.util.zip.GZIPInputStream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -299,6 +303,49 @@ class TelemetryTest {
         assertEquals(Status.CLOSED, telemetry.reportNow().get(5, TimeUnit.SECONDS).status());
         telemetry.closeAsync().get(5, TimeUnit.SECONDS);
         assertEquals(5, savedCounts());
+    }
+
+    @Test
+    void waitsForTheServerBeforeItReadsOrSends() throws Exception {
+        try (Telemetry before = builder().start()) {
+            assertTrue(before.ready().get(5, TimeUnit.SECONDS));
+            before.counter("n").add(5);
+        }
+        BlockingQueue<Runnable> server = new LinkedBlockingQueue<>();
+        AtomicInteger reads = new AtomicInteger();
+        try (Telemetry telemetry = builder().serverExecutor(server::add).initialDelay(Duration.ZERO).start()) {
+            telemetry.gauge("g", reads::incrementAndGet);
+            CompletableFuture<ReportResult> request = telemetry.reportNow();
+            Runnable first = server.poll(5, TimeUnit.SECONDS);
+
+            assertThrows(TimeoutException.class, () -> request.get(200, TimeUnit.MILLISECONDS));
+            assertEquals(List.of(), collector.requests, "the saved report waits too");
+            assertEquals(0, reads.get());
+
+            first.run();
+            server.poll(5, TimeUnit.SECONDS).run();
+            assertEquals(Status.DELIVERED, request.get(5, TimeUnit.SECONDS).status());
+            assertEquals(2, collector.requests.size());
+            assertEquals(1, reads.get());
+        }
+    }
+
+    @Test
+    void closingBeforeTheServerIsReadyReadsNoHooks() throws Exception {
+        AtomicInteger reads = new AtomicInteger();
+        BlockingQueue<Runnable> server = new LinkedBlockingQueue<>();
+        Telemetry telemetry = builder().serverExecutor(server::add).platform(() -> null).start();
+        telemetry.counts("n", () -> Map.of("a", reads.incrementAndGet()));
+        CompletableFuture<ReportResult> request = telemetry.reportNow();
+        assertNotNull(server.poll(5, TimeUnit.SECONDS));
+
+        telemetry.close();
+
+        assertTrue(telemetry.closeAsync().isDone(), "the telemetry thread has ended");
+        assertEquals(Status.CLOSED, request.get(5, TimeUnit.SECONDS).status());
+        assertEquals(0, reads.get());
+        assertEquals(List.of(), collector.requests);
+        assertEquals(List.of(), log);
     }
 
     @Test

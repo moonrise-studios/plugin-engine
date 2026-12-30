@@ -19,11 +19,15 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -49,6 +53,7 @@ class ReporterTest {
     private final List<ReportResult> results = new ArrayList<>();
     private final List<String> log = new ArrayList<>();
     private String retryAfter;
+    private Runnable onLog = () -> { };
     private Executor serverExecutor = Runnable::run;
     private Duration serverTimeout = Duration.ofSeconds(5);
     private TelemetryConsent consent = TelemetryConsent.OPT_OUT;
@@ -66,7 +71,10 @@ class ReporterTest {
         metrics = new MetricRegistry();
         Reporter.Settings settings = new Reporter.Settings(consent, "1.2.3", () -> PLATFORM,
                 task -> serverExecutor.execute(task), Duration.ofMinutes(1), Duration.ofMinutes(10), 0.1, serverTimeout,
-                results::add, (level, message, cause) -> log.add(message));
+                results::add, (level, message, cause) -> {
+                    log.add(message);
+                    onLog.run();
+                });
         reporter = new Reporter(settings, metrics, new TelemetryStorage(data, null), this::send,
                 new RetryPolicy(Duration.ofSeconds(30), Duration.ofMinutes(10), () -> 1), clock::get, () -> 0.5);
     }
@@ -407,6 +415,27 @@ class ReporterTest {
         reporter.request();
         reporter.step();
         assertEquals(1, report(0).at("/metrics/c/value").longValue());
+    }
+
+    @Test
+    void aSlowServerStartIsNotAFailure() throws Exception {
+        BlockingQueue<Runnable> queued = new LinkedBlockingQueue<>();
+        CountDownLatch logged = new CountDownLatch(1);
+        serverExecutor = queued::add;
+        serverTimeout = Duration.ofMillis(10);
+        onLog = logged::countDown;
+
+        restart();
+        assertTrue(reporter.open());
+        log.clear();
+        Thread worker = Thread.ofVirtual().start(reporter::awaitServer);
+        assertTrue(logged.await(5, TimeUnit.SECONDS));
+        assertTrue(worker.isAlive());
+        queued.remove().run();
+        worker.join();
+
+        assertEquals(List.of("Telemetry waits for the server to run its first task"), log);
+        assertEquals(List.of(), results);
     }
 
     @Test

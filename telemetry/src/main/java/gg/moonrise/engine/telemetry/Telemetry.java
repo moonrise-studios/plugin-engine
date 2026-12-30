@@ -258,11 +258,9 @@ public final class Telemetry implements AutoCloseable {
         try {
             // Before the interrupt, which could hit a hook on the worker halfway through.
             if (enabled) {
-                try {
-                    reporter.readFinalCounts();
-                } finally {
-                    platform = reporter.finalPlatform();
-                }
+                platform = reporter.finalPlatform();
+                // Without it nothing new can be reported, so hooks would only lose what they return.
+                if (platform != null) reporter.readFinalCounts();
             }
         } finally {
             finalReader = null;
@@ -288,6 +286,7 @@ public final class Telemetry implements AutoCloseable {
     private void run() {
         try {
             ready.complete(reporter.open() && !reporter.isClosed());
+            if (reporter.isEnabled() && !reporter.isClosed()) reporter.awaitServer();
             while (reporter.isEnabled() && !reporter.isClosed()) {
                 long wait = reporter.step();
                 // An interrupt that is not from closing must not turn waiting into a busy loop.

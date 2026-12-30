@@ -100,6 +100,10 @@ public class JoinListener implements Listener {
 Spring closes the client when the plugin stops, after the `Disableable` components. The adapter provides the plugin
 version, data directory, logger, server software, Minecraft version, player count and online mode.
 
+The bean starts while the plugin is still loading. On Paper and Folia, its first report waits until the plugin is enabled
+and the server ticks. A client that is closed before the plugin is enabled, for example because another bean fails, reads
+and sends nothing.
+
 | Platform | Adapter | Hooks run on |
 | --- | --- | --- |
 | Paper, Folia | `PaperTelemetry.builder(plugin)` | Main thread, on Folia the global region thread |
@@ -284,7 +288,8 @@ unencrypted connections, except to the same machine.
 
 - `start()` returns immediately. Files, DNS and network are used on one virtual thread per client. The client creates no
   platform thread. The JDK keeps a used connection open for a few seconds.
-- Only hooks and the player count run on the server thread, once per report.
+- Only hooks and the player count run on the server thread, once per report. Before the first report, the client waits
+  until the server runs an empty task, however long the start takes.
 - `close()` stops new updates from being reported, reads the server state and the `counts` hooks on the calling thread and
   waits for the telemetry thread to save undelivered counts. This normally takes a few milliseconds. Apart from the time
   that your own hooks take, it never waits longer than two seconds. A running request is aborted.

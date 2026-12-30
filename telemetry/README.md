@@ -125,7 +125,7 @@ public final class ExamplePlugin extends JavaPlugin {
                 .pluginVersion(getPluginMeta().getVersion())
                 .dataDirectory(getDataFolder().toPath())
                 .logger(TelemetryLogger.of(getLogger()))
-                .serverExecutor(task -> getServer().getGlobalRegionScheduler().execute(this, task))
+                .serverExecutor(task -> getServer().getScheduler().runTask(this, task))
                 .platform(() -> new PlatformSnapshot(getServer().getName(), getServer().getMinecraftVersion(),
                         getServer().getOnlinePlayers().size(), getServer().getOnlineMode()))
                 .start();
@@ -138,8 +138,9 @@ public final class ExamplePlugin extends JavaPlugin {
 }
 ```
 
-On Spigot use `getDescription().getVersion()`, `task -> getServer().getScheduler().runTask(this, task)` and
-`getServer().getBukkitVersion()` instead.
+On Folia use `task -> getServer().getGlobalRegionScheduler().execute(this, task)`. Do not use it on Paper, where these
+tasks stop while an empty server is paused. On Spigot use `getDescription().getVersion()` and
+`getServer().getBukkitVersion()`.
 
 ## Metrics
 
@@ -184,7 +185,8 @@ Rules:
 - A hook that throws or returns null, and a gauge that is not finite or beyond ±1e15, leaves the metric out of the
   report. The first failure of a hook is logged.
 - A `counts` hook must return only what is new since its previous call. The collector adds up all reports. Returning a
-  current state, such as items per category, would count it again every ten minutes. Use gauges for that.
+  current state, such as items per category, would count it again every ten minutes. Use gauges for that. `close()` reads
+  these hooks one last time.
 
 `reportNow()` sends a report without waiting for the interval and returns a `CompletableFuture<ReportResult>`. Never
 wait for it on the server thread.
@@ -236,7 +238,7 @@ Each plugin has its own `plugins/<plugin>/telemetry/` directory:
 | File | Content |
 | --- | --- |
 | `config.properties` | `enabled=true`, `false` or `default`. Anything else, or an unreadable file, turns reporting off. Restart after a change |
-| `installation-id` | A random id. Delete it to get a new one. Delete it on copies of a server, which would otherwise count as one |
+| `installation-id` | A random id. If plugins share it, it is in their common directory next to an empty `installation-id.lock`. Delete it to get a new one. Delete it on copies of a server, which would otherwise count as one |
 | `pending-reports.jsonl` | Reports that were not delivered before the last stop. Deleted when reporting is off |
 
 To turn off every plugin that uses this client, start the server with `-Dmoonrise.telemetry.disabled=true` or the
@@ -261,6 +263,7 @@ unencrypted connections, except to the same machine.
 
 ## Delivery
 
+- Only the response `204` confirms a report. Everything else keeps it for a retry or, as listed below, rejects it.
 - A report has a random id and is never changed. Retries send the same bytes, so the collector can recognize a report
   whose confirmation was lost.
 - While the server runs, at most one report waits. Metrics keep counting during an outage and the next report covers the
@@ -269,7 +272,8 @@ unencrypted connections, except to the same machine.
   does not give up, because a waiting report costs one small request every few minutes.
 - `400`, `409`, `413`, `415` and `422` mean that this report can never be accepted. It is dropped, including its counts,
   and a warning is logged.
-- Redirects, a refused key and other `4xx` responses are retried about once per hour.
+- Any other success, redirects, a refused key and other `4xx` responses mean that the endpoint or key is wrong. They are
+  retried about once per hour.
 - On shutdown, undelivered reports are saved to `pending-reports.jsonl` and sent after the next start. At most 8 reports
   are kept. The collector assigns timestamps when a report arrives, so these counts appear at the later time.
 - A crash or `kill -9` loses the counts since the last delivered report.
@@ -281,9 +285,9 @@ unencrypted connections, except to the same machine.
 - `start()` returns immediately. Files, DNS and network are used on one virtual thread per client. The client creates no
   platform thread. The JDK keeps a used connection open for a few seconds.
 - Only hooks and the player count run on the server thread, once per report.
-- `close()` stops new updates from being reported, reads the server state on the calling thread and waits for the
-  telemetry thread to save undelivered counts. This normally takes a few milliseconds and never more than two seconds. A
-  running request is aborted.
+- `close()` stops new updates from being reported, reads the server state and the `counts` hooks on the calling thread and
+  waits for the telemetry thread to save undelivered counts. This normally takes a few milliseconds. Apart from the time
+  that your own hooks take, it never waits longer than two seconds. A running request is aborted.
 - Call `close()` in `onDisable()`. Without it the telemetry thread keeps the plugin's class loader alive after a reload.
 - `closeAsync()` does the same without waiting. Use it only while the class loader and the JVM stay alive, for example
   when a feature is turned off at runtime.
@@ -346,8 +350,8 @@ the library version. Within a major version of Plugin Engine, the public API sta
 
 `./gradlew :telemetry:check` tests the client without a collector: every metric and its limits, the exact request over
 real local HTTP, retries with identical bytes, lost confirmations, concurrent updates during failures and restarts,
-consent, shutdown during a request, class loader release and unsafe endpoints. Tests of the platform modules run the
-adapters through the Engine lifecycle on simulated servers.
+consent, shutdown during a request, class loader release and unsafe endpoints. The Paper and Velocity
+adapters are tested through the Engine lifecycle on simulated servers, the BungeeCord adapter with a simulated plugin.
 
 The integration driver sends real reports with the packaged jar and checks every response:
 

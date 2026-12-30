@@ -22,7 +22,7 @@ import java.util.function.Supplier;
  */
 public final class Telemetry implements AutoCloseable {
 
-    private static final long CLOSE_TIMEOUT_MILLIS = 2000;
+    private static final long SAVE_TIMEOUT_MILLIS = 1000;
 
     private final MetricRegistry metrics;
     private final Reporter reporter;
@@ -141,7 +141,7 @@ public final class Telemetry implements AutoCloseable {
 
     /**
      * Counts events per label that the plugin already tracks elsewhere. The collector adds up the amounts of all
-     * reports, so the hook must return only what is new since its previous call.
+     * reports, so the hook must return only what is new since its previous call. It is also read by {@link #close()}.
      *
      * @param name metric name, not used before
      * @param hook returns new events per label, may return null
@@ -193,8 +193,9 @@ public final class Telemetry implements AutoCloseable {
      * Stops reporting and waits up to two seconds until undelivered counts are saved, normally a few milliseconds. Call
      * it on the server thread when the plugin stops, before its class loader is closed.
      *
-     * <p>Undelivered counts are sent after the next start. A running request is aborted and no new one is made. Files are
-     * written on a telemetry thread. Later updates and calls are ignored.
+     * <p>Hooks of {@link #counts(String, Supplier)} are read one last time. Undelivered counts are sent after the next
+     * start. A running request is aborted and no new one is made. Files are written on a telemetry thread. Later updates
+     * and calls are ignored.
      */
     @Override
     public void close() {
@@ -205,7 +206,8 @@ public final class Telemetry implements AutoCloseable {
         }
 
         try {
-            closeAsync().get(CLOSE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+            // Waits up to another second for a hook that is already running.
+            closeAsync().get(SAVE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (TimeoutException e) {
@@ -216,9 +218,9 @@ public final class Telemetry implements AutoCloseable {
     }
 
     /**
-     * Stops reporting like {@link #close()}, without waiting. Reads the state of the server before returning, so call it
-     * on the server thread too. The plugin's class loader must stay open, and the JVM running, until the result is
-     * complete.
+     * Stops reporting like {@link #close()}, without waiting for files or the network. Reads the state of the server and
+     * the hooks of {@link #counts(String, Supplier)} before returning, so call it on the server thread too. The plugin's
+     * class loader must stay open, and the JVM running, until the result is complete.
      *
      * @return completes when everything is saved and no telemetry thread is left
      */
@@ -226,7 +228,17 @@ public final class Telemetry implements AutoCloseable {
         if (!reporter.stop()) return closed.copy();
 
         boolean enabled = reporter.isEnabled();
-        PlatformSnapshot platform = enabled ? reporter.finalPlatform() : null;
+        PlatformSnapshot platform = null;
+        if (enabled) {
+            // Before the interrupt, which could hit a hook on the worker halfway through.
+            reporter.readFinalCounts();
+            platform = reporter.finalPlatform();
+        }
+        saveAndJoin(enabled, platform);
+        return closed.copy();
+    }
+
+    private void saveAndJoin(boolean enabled, PlatformSnapshot platform) {
         worker.interrupt();
         newThread(() -> {
             try {
@@ -238,7 +250,6 @@ public final class Telemetry implements AutoCloseable {
                 closed.completeExceptionally(e);
             }
         }).start();
-        return closed.copy();
     }
 
     private void run() {

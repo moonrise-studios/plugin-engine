@@ -50,7 +50,7 @@ class RetryPolicyTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {301, 401, 403, 404})
+    @ValueSource(ints = {200, 202, 301, 401, 403, 404})
     void backsOffForLongWhenOnlyAChangeCanHelp(int status) {
         assertEquals(1800, seconds(earliest, 1, status, null));
         assertEquals(3600, seconds(latest, 1, status, null));

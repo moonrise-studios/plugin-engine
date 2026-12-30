@@ -10,13 +10,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -30,7 +32,7 @@ class TelemetryStorageTest {
     @TempDir
     Path data;
 
-    private final List<String> log = new ArrayList<>();
+    private final List<String> log = new CopyOnWriteArrayList<>();
     private final TelemetryLogger logger = (level, message, cause) -> log.add(message);
 
     @Test
@@ -67,22 +69,39 @@ class TelemetryStorageTest {
 
     @Test
     void sharesOneInstallationIdUnderConcurrentStarts() throws Exception {
-        Path shared = data.resolve("shared");
-        Set<UUID> ids = ConcurrentHashMap.newKeySet();
-        try (ExecutorService plugins = Executors.newFixedThreadPool(16)) {
-            CyclicBarrier start = new CyclicBarrier(16);
-            for (int i = 0; i < 16; i++) {
+        for (int round = 0; round < 20; round++) {
+            Path shared = data.resolve("shared" + round);
+            // Every other round starts with a damaged file that all plugins want to replace.
+            if (round % 2 == 1) {
+                Files.createDirectories(shared);
+                Files.writeString(shared.resolve("installation-id"), "damaged");
+            }
+            log.clear();
+
+            Set<UUID> ids = startTogether(shared);
+
+            assertEquals(1, ids.size());
+            assertEquals(ids, Set.of(new TelemetryStorage(data, shared).installationId(logger)));
+            assertEquals(round % 2, log.size(), log.toString());
+        }
+    }
+
+    private Set<UUID> startTogether(Path shared) throws Exception {
+        int plugins = 16;
+        List<Future<UUID>> ids = new ArrayList<>();
+        try (ExecutorService threads = Executors.newFixedThreadPool(plugins)) {
+            CyclicBarrier start = new CyclicBarrier(plugins);
+            for (int i = 0; i < plugins; i++) {
                 TelemetryStorage plugin = new TelemetryStorage(data.resolve("plugin" + i), shared);
-                plugins.submit(() -> {
+                ids.add(threads.submit(() -> {
                     start.await();
-                    return ids.add(plugin.installationId(logger));
-                });
+                    return plugin.installationId(logger);
+                }));
             }
         }
-
-        assertEquals(1, ids.size());
-        assertTrue(Files.exists(shared.resolve("installation-id")));
-        assertEquals(List.of(), log);
+        Set<UUID> distinct = new HashSet<>();
+        for (Future<UUID> id : ids) distinct.add(id.get());
+        return distinct;
     }
 
     @Test

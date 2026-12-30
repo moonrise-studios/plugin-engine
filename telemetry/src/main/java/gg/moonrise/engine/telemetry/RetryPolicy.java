@@ -16,7 +16,7 @@ import java.util.function.DoubleSupplier;
 record RetryPolicy(Duration initial, Duration max, DoubleSupplier random) {
 
     private static final Duration MAX_RETRY_AFTER = Duration.ofDays(1);
-    /** Wait after responses that only a new plugin version or a fixed collector can change, such as a revoked key. */
+    /** Wait after responses that only a new plugin version or a fixed collector can change, such as a refused key. */
     private static final Duration MISCONFIGURED = Duration.ofHours(1);
 
     long nanos(int failures, int httpStatus, String retryAfter) {
@@ -31,6 +31,14 @@ record RetryPolicy(Duration initial, Duration max, DoubleSupplier random) {
     }
 
     /**
+     * Whether the collector confirmed that it stored the report. Any other success comes from something else at that
+     * address, such as a web page.
+     */
+    static boolean isDelivered(int httpStatus) {
+        return httpStatus == 204;
+    }
+
+    /**
      * Whether the collector refused the content itself, so that the same body can never succeed.
      */
     static boolean isRejected(int httpStatus) {
@@ -41,7 +49,7 @@ record RetryPolicy(Duration initial, Duration max, DoubleSupplier random) {
     }
 
     private static boolean isMisconfigured(int httpStatus) {
-        return httpStatus >= 300 && httpStatus < 500 && httpStatus != 408 && httpStatus != 425 && httpStatus != 429;
+        return httpStatus >= 200 && httpStatus < 500 && httpStatus != 408 && httpStatus != 425 && httpStatus != 429;
     }
 
     private static Duration parse(String retryAfter) {

@@ -47,7 +47,7 @@ final class Reporter {
     ) {
     }
 
-    private static final int NOTHING_LOGGED = -1;
+    private static final long HOOK_TIMEOUT_MILLIS = 1000;
 
     private final Settings settings;
     private final MetricRegistry metrics;
@@ -67,6 +67,8 @@ final class Reporter {
      * it is held. Never held while waiting for the server or the network.
      */
     private final ReentrantLock lock = new ReentrantLock();
+    /** Held while hooks run, so that two threads never read the same hook at once. */
+    private final ReentrantLock hooks = new ReentrantLock();
     private final ArrayDeque<Report> pending = new ArrayDeque<>();
     private UUID installationId;
     private boolean pendingOnDisk;
@@ -76,7 +78,8 @@ final class Reporter {
     private long nextCollection;
     private long retryAt;
     private int failures;
-    private int loggedStatus = NOTHING_LOGGED;
+    /** The problem in the log that is not over yet, or null. */
+    private String loggedProblem;
 
     Reporter(Settings settings, MetricRegistry metrics, TelemetryStorage storage, Transport transport,
              RetryPolicy retryPolicy, LongSupplier clock, DoubleSupplier random) {
@@ -192,6 +195,33 @@ final class Reporter {
     }
 
     /**
+     * Reads new events from the hooks of {@link Counts} on the calling thread, after a hook that is still running
+     * elsewhere. Requires {@link #stop()}.
+     */
+    void readFinalCounts() {
+        // A hook closes the client. Reading it again from inside itself cannot work.
+        if (hooks.isHeldByCurrentThread()) return;
+
+        try {
+            if (!hooks.tryLock(HOOK_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) {
+                warn("A telemetry hook is still running, its latest counts are lost", null);
+                return;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            warn("Interrupted while a telemetry hook is running, its latest counts are lost", null);
+            return;
+        }
+        try {
+            for (Metric metric : metrics.all()) {
+                if (metric instanceof Counts) metric.sampleSafely(settings.logger());
+            }
+        } finally {
+            hooks.unlock();
+        }
+    }
+
+    /**
      * Reads the server on the calling thread.
      */
     PlatformSnapshot finalPlatform() {
@@ -283,11 +313,12 @@ final class Reporter {
             httpStatus = response.status();
             retryAfter = response.retryAfter();
             detail = "HTTP " + httpStatus + (response.message().isEmpty() ? "" : ": " + response.message());
+            if (httpStatus < 400 && !RetryPolicy.isDelivered(httpStatus)) detail += " is not from a telemetry collector";
         } catch (IOException | RuntimeException e) {
             detail = e.toString();
         }
 
-        if (httpStatus >= 200 && httpStatus < 300) {
+        if (RetryPolicy.isDelivered(httpStatus)) {
             failures = 0;
             return new ReportResult(Status.DELIVERED, report.id(), httpStatus, detail);
         }
@@ -345,14 +376,25 @@ final class Reporter {
     private PlatformSnapshot sampleOnServerThread() throws InterruptedException, ExecutionException, TimeoutException {
         CompletableFuture<PlatformSnapshot> sample = new CompletableFuture<>();
         settings.serverExecutor().execute(() -> {
-            // The worker gave up or the plugin stopped while this was queued.
-            if (sample.isDone() || closed) return;
+            if (!hooks.tryLock()) {
+                sample.completeExceptionally(new IllegalStateException("The previous read has not finished"));
+                return;
+            }
             try {
+                // The worker gave up or the plugin stopped while this was queued.
+                if (sample.isDone() || closed) return;
+
                 PlatformSnapshot platform = settings.platform().get();
-                for (Metric metric : metrics.all()) metric.sampleSafely(settings.logger());
+                for (Metric metric : metrics.all()) {
+                    // readFinalCounts() waits for the current hook and reads the rest.
+                    if (closed) return;
+                    metric.sampleSafely(settings.logger());
+                }
                 sample.complete(platform);
             } catch (Exception | LinkageError e) {
                 sample.completeExceptionally(e);
+            } finally {
+                hooks.unlock();
             }
         });
         try {
@@ -444,7 +486,7 @@ final class Reporter {
         // Closing aborts whatever the worker is doing.
         if (closed) return;
 
-        warn("No telemetry report was built: " + problem, cause);
+        warnOnce(problem, "No telemetry report was built: " + problem, cause);
         publish(ReportResult.withoutReport(Status.FAILED, problem));
     }
 
@@ -461,24 +503,29 @@ final class Reporter {
     private void logResult(ReportResult result) {
         switch (result.status()) {
             case DELIVERED -> {
-                if (loggedStatus != NOTHING_LOGGED) {
+                if (loggedProblem != null) {
                     settings.logger().log(System.Logger.Level.INFO, "Telemetry reports are delivered again", null);
                 }
-                loggedStatus = NOTHING_LOGGED;
+                loggedProblem = null;
             }
             case RETRYING -> {
-                // Once per kind of problem, an outage must not fill the log.
-                if (loggedStatus != result.httpStatus()) {
-                    long seconds = Math.max(1, TimeUnit.NANOSECONDS.toSeconds(retryAt - clock.getAsLong()));
-                    warn("Telemetry report failed (" + result.detail() + "), next attempt in " + seconds + "s", null);
-                }
-                loggedStatus = result.httpStatus();
+                long seconds = Math.max(1, TimeUnit.NANOSECONDS.toSeconds(retryAt - clock.getAsLong()));
+                warnOnce("HTTP " + result.httpStatus(),
+                        "Telemetry report failed (" + result.detail() + "), next attempt in " + seconds + "s", null);
             }
             case REJECTED -> warn("Telemetry report was rejected and dropped (" + result.detail() + ")", null);
             default -> {
                 // Logged where it happened.
             }
         }
+    }
+
+    /**
+     * Logs the start of a problem, not every attempt that runs into it again.
+     */
+    private void warnOnce(String problem, String message, Throwable cause) {
+        if (!problem.equals(loggedProblem)) warn(message, cause);
+        loggedProblem = problem;
     }
 
     void warn(String message, Throwable cause) {

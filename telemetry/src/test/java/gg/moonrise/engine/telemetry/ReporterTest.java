@@ -172,6 +172,73 @@ class ReporterTest {
     }
 
     @Test
+    void onlyTheConfirmationCountsAsDelivered() {
+        Counter counter = counter("c");
+        for (int status : new int[]{200, 201, 202, 206}) {
+            sent.clear();
+            log.clear();
+            counter.add(5);
+            statuses.add(status);
+            CompletableFuture<ReportResult> request = reporter.request();
+
+            assertEquals(3600, stepSeconds());
+            assertEquals(Status.RETRYING, request.join().status());
+            assertEquals(status, request.join().httpStatus());
+            assertEquals(1, log.size(), log.toString());
+
+            advance(3600);
+            stepSeconds();
+            assertArrayEquals(sent.get(0), sent.get(1));
+            assertEquals(5, report(1).at("/metrics/c/value").longValue());
+            assertEquals(Status.DELIVERED, reporter.lastResult().status());
+        }
+    }
+
+    @Test
+    void logsARepeatedCollectionFailureOnce() {
+        serverExecutor = task -> { throw new IllegalStateException("no server thread"); };
+        advance(90);
+        for (int i = 0; i < 3; i++) {
+            assertEquals(600, stepSeconds());
+            advance(600);
+        }
+        assertEquals(3, results.size(), "every failure reaches the listener");
+        assertEquals(1, log.size(), log.toString());
+
+        serverExecutor = Runnable::run;
+        stepSeconds();
+        assertEquals(2, log.size(), log.toString());
+
+        serverExecutor = task -> { throw new IllegalStateException("no server thread"); };
+        advance(600);
+        stepSeconds();
+        assertEquals(3, log.size(), log.toString());
+    }
+
+    @Test
+    void readsCountsHooksWhenClosingDuringAnOutage() throws IOException {
+        AtomicLong events = new AtomicLong(5);
+        int[] gaugeReads = {0};
+        metrics.create("n", r -> new Counts("n", r, () -> Map.of("a", events.getAndSet(0))));
+        metrics.create("g", r -> new Gauge("g", r, () -> ++gaugeReads[0]));
+        statuses.addAll(List.of(0, 0));
+        advance(90);
+        stepSeconds();
+        events.set(7);
+        advance(30);
+        stepSeconds();
+        assertEquals(7, events.get(), "hooks are not read while a report waits");
+
+        close();
+
+        assertEquals(1, gaugeReads[0], "only counts are part of the last report");
+        List<String> saved = Files.readAllLines(pendingFile());
+        assertEquals(2, saved.size());
+        assertEquals("{\"n\":{\"type\":\"counts\",\"value\":{\"a\":7}}}",
+                ReportContract.parse(saved.getLast().getBytes(StandardCharsets.UTF_8)).get("metrics").toString());
+    }
+
+    @Test
     void obeysRetryAfter() {
         statuses.add(429);
         retryAfter = "3000";
@@ -419,6 +486,7 @@ class ReporterTest {
 
     private void close() {
         assertTrue(reporter.stop());
+        reporter.readFinalCounts();
         reporter.finish(reporter.finalPlatform());
     }
 

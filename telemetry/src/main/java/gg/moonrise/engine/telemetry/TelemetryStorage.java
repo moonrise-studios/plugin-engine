@@ -3,9 +3,11 @@ package gg.moonrise.engine.telemetry;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringReader;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -29,8 +31,8 @@ final class TelemetryStorage {
     /** Reports kept in memory and on disk. While the plugin runs only one is waiting, the rest come from restarts. */
     static final int MAX_PENDING = 8;
 
-    private static final int ID_ATTEMPTS = 10;
-    private static final long ID_RETRY_NANOS = 20_000_000;
+    private static final int LOCK_ATTEMPTS = 100;
+    private static final long LOCK_RETRY_NANOS = 20_000_000;
 
     private static final String UUID_V4 = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
     private static final Pattern INSTALLATION_ID = Pattern.compile(UUID_V4);
@@ -40,6 +42,7 @@ final class TelemetryStorage {
     private final Path directory;
     private final Path config;
     private final Path installationId;
+    private final boolean shared;
     private final Path pending;
 
     /**
@@ -48,6 +51,7 @@ final class TelemetryStorage {
     TelemetryStorage(Path dataDirectory, Path sharedDirectory) {
         this.directory = dataDirectory.resolve("telemetry");
         this.config = directory.resolve("config.properties");
+        this.shared = sharedDirectory != null;
         this.installationId = (sharedDirectory == null ? directory : sharedDirectory).resolve("installation-id");
         this.pending = directory.resolve("pending-reports.jsonl");
     }
@@ -88,32 +92,45 @@ final class TelemetryStorage {
      * the same time and all get the same id.
      */
     UUID installationId(TelemetryLogger logger) throws IOException {
-        for (int attempt = 0; attempt < ID_ATTEMPTS; attempt++) {
-            if (Files.notExists(installationId)) {
-                UUID id = UUID.randomUUID();
-                Files.createDirectories(installationId.getParent());
-                try {
-                    Files.writeString(installationId, id + "\n", StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-                    return id;
-                } catch (FileAlreadyExistsException e) {
-                    // Another plugin was faster, use its id.
-                }
-            }
-
-            UUID id = readInstallationId();
-            if (id != null) return id;
-            // Another plugin may have created the file but not written it yet.
-            LockSupport.parkNanos(ID_RETRY_NANOS);
-        }
-
-        logger.log(System.Logger.Level.WARNING, "Replacing the invalid telemetry id in " + installationId, null);
-        write(installationId, UUID.randomUUID() + "\n");
         UUID id = readInstallationId();
-        if (id == null) throw new IOException("Could not replace " + installationId);
+        if (id != null) return id;
+        if (!shared) return createInstallationId(logger);
+
+        Files.createDirectories(installationId.getParent());
+        Path lockFile = installationId.resolveSibling("installation-id.lock");
+        try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             FileLock ignored = lock(channel)) {
+            // Another plugin may have been faster.
+            id = readInstallationId();
+            return id != null ? id : createInstallationId(logger);
+        }
+    }
+
+    private UUID createInstallationId(TelemetryLogger logger) throws IOException {
+        if (Files.exists(installationId)) {
+            logger.log(System.Logger.Level.WARNING, "Replacing the invalid telemetry id in " + installationId, null);
+        }
+        UUID id = UUID.randomUUID();
+        write(installationId, id + "\n");
         return id;
     }
 
+    private static FileLock lock(FileChannel channel) throws IOException {
+        for (int attempt = 0; attempt < LOCK_ATTEMPTS; attempt++) {
+            try {
+                FileLock lock = channel.tryLock();
+                if (lock != null) return lock;
+            } catch (OverlappingFileLockException e) {
+                // Held by another plugin in this JVM.
+            }
+            LockSupport.parkNanos(LOCK_RETRY_NANOS);
+        }
+        throw new IOException("Another plugin keeps the shared installation id locked");
+    }
+
     private UUID readInstallationId() throws IOException {
+        if (Files.notExists(installationId)) return null;
+
         String id = Files.readString(installationId, StandardCharsets.ISO_8859_1).strip();
         return INSTALLATION_ID.matcher(id).matches() ? UUID.fromString(id) : null;
     }

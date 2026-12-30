@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.net.InetAddress;
@@ -19,20 +20,27 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
+import java.util.zip.GZIPInputStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -188,6 +196,166 @@ class TelemetryTest {
         assertEquals(List.of(5, 7), collector.requests.stream().limit(2)
                 .map(request -> ReportContract.parse(request.body()).at("/metrics/c/value").intValue()).toList());
         assertEquals(3, collector.requests.size());
+    }
+
+    @Test
+    void readsNothingWithoutConsent() throws Exception {
+        AtomicInteger reads = new AtomicInteger();
+        Telemetry telemetry = builder().consent(TelemetryConsent.OPT_IN).platform(() -> {
+            reads.incrementAndGet();
+            return new PlatformSnapshot("Paper", "1.21.8", 1, true);
+        }).start();
+        telemetry.counts("n", () -> Map.of("a", reads.incrementAndGet()));
+        assertFalse(telemetry.ready().get(5, TimeUnit.SECONDS));
+        telemetry.reportNow().get(5, TimeUnit.SECONDS);
+        telemetry.close();
+
+        assertEquals(0, reads.get());
+        assertFalse(Files.exists(data.resolve("telemetry/pending-reports.jsonl")));
+    }
+
+    @Test
+    void closingReadsNewEventsOnTheCallingThread() throws Exception {
+        AtomicLong events = new AtomicLong(3);
+        AtomicReference<Thread> reader = new AtomicReference<>();
+        Telemetry telemetry = builder().start();
+        telemetry.counts("n", () -> {
+            reader.set(Thread.currentThread());
+            return Map.of("a", events.getAndSet(0));
+        });
+        assertTrue(telemetry.ready().get(5, TimeUnit.SECONDS));
+        telemetry.close();
+
+        assertEquals(Thread.currentThread(), reader.get());
+        assertEquals(3, savedCounts());
+    }
+
+    @Test
+    void closingWaitsForARunningHook() throws Exception {
+        AtomicLong events = new AtomicLong(3);
+        AtomicInteger running = new AtomicInteger();
+        AtomicBoolean overlapped = new AtomicBoolean();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Telemetry telemetry = builder().start();
+        telemetry.counts("n", () -> {
+            if (running.incrementAndGet() > 1) overlapped.set(true);
+            long drained = events.getAndSet(0);
+            entered.countDown();
+            awaitQuietly(release);
+            running.decrementAndGet();
+            return Map.of("a", drained);
+        });
+        telemetry.reportNow();
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+        // Too late for the running hook.
+        events.set(4);
+
+        Thread server = Thread.ofPlatform().start(telemetry::close);
+        while (server.getState() != Thread.State.TIMED_WAITING) Thread.onSpinWait();
+        release.countDown();
+        server.join();
+
+        assertFalse(overlapped.get());
+        assertEquals(7, savedCounts());
+        assertEquals(List.of(), collector.requests);
+        assertEquals(List.of(), log);
+    }
+
+    @Test
+    void aStuckHookDoesNotBlockTheShutdown() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Telemetry telemetry = builder().start();
+        telemetry.counter("n").add(5);
+        telemetry.counts("stuck", () -> {
+            entered.countDown();
+            awaitQuietly(release);
+            return Map.of();
+        });
+        telemetry.reportNow();
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+
+        long start = System.nanoTime();
+        telemetry.close();
+        long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        release.countDown();
+
+        assertTrue(millis < 3000, "took " + millis + " ms");
+        assertTrue(log.getFirst().contains("hook is still running"), log.toString());
+        telemetry.closeAsync().get(5, TimeUnit.SECONDS);
+        assertEquals(5, savedCounts());
+    }
+
+    @Test
+    void aHookMayCloseTheClient() throws Exception {
+        Telemetry telemetry = builder().start();
+        telemetry.counter("n").add(5);
+        telemetry.counts("closing", () -> {
+            telemetry.close();
+            return Map.of();
+        });
+        assertEquals(Status.CLOSED, telemetry.reportNow().get(5, TimeUnit.SECONDS).status());
+        telemetry.closeAsync().get(5, TimeUnit.SECONDS);
+        assertEquals(5, savedCounts());
+    }
+
+    @Test
+    void losesNoHookEventWhenClosingRacesWithAReport() throws Exception {
+        for (int i = 0; i < 100; i++) {
+            AtomicLong events = new AtomicLong();
+            Telemetry telemetry = builder().start();
+            telemetry.counts("n", () -> Map.of("a", events.getAndSet(0)));
+            assertTrue(telemetry.ready().get(5, TimeUnit.SECONDS));
+            events.addAndGet(1);
+            telemetry.reportNow();
+            if (i % 2 == 0) Thread.sleep(0, i * 10_000);
+            events.addAndGet(1);
+            telemetry.close();
+
+            // Deliver what is saved before it reaches the limit of 8 reports.
+            if (i % 3 != 0 && i != 99) continue;
+            try (Telemetry next = builder().start()) {
+                assertEquals(Status.DELIVERED, next.reportNow().get(5, TimeUnit.SECONDS).status());
+            }
+        }
+
+        Map<String, Long> byReport = new HashMap<>();
+        for (LocalCollector.Request request : collector.requests) {
+            JsonNode report = ReportContract.parse(decoded(request));
+            byReport.put(report.get("reportId").textValue(), report.at("/metrics/n/value/a").asLong());
+        }
+        assertEquals(200, byReport.values().stream().mapToLong(Long::longValue).sum());
+        assertEquals(List.of(), log);
+    }
+
+    /** Adds up all numbers of the metric {@code n} in the reports that were saved for the next start. */
+    private long savedCounts() throws IOException {
+        long sum = 0;
+        for (String line : Files.readAllLines(data.resolve("telemetry/pending-reports.jsonl"))) {
+            JsonNode value = ReportContract.parse(line.getBytes(StandardCharsets.UTF_8)).at("/metrics/n/value");
+            sum += value.isObject() ? value.get("a").longValue() : value.asLong();
+        }
+        return sum;
+    }
+
+    private static byte[] decoded(LocalCollector.Request request) throws IOException {
+        if (request.header("Content-Encoding") == null) return request.body();
+        try (GZIPInputStream gzip = new GZIPInputStream(new ByteArrayInputStream(request.body()))) {
+            return gzip.readAllBytes();
+        }
+    }
+
+    /** Ignores interrupts, like a hook that is stuck in foreign code. */
+    private static void awaitQuietly(CountDownLatch latch) {
+        while (true) {
+            try {
+                latch.await();
+                return;
+            } catch (InterruptedException e) {
+                // Keep waiting.
+            }
+        }
     }
 
     @Test

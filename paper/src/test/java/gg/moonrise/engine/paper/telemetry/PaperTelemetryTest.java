@@ -23,12 +23,15 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.springframework.asm.ClassWriter;
+import org.springframework.asm.Opcodes;
 
 import java.lang.reflect.Proxy;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.logging.Logger;
@@ -43,7 +46,7 @@ class PaperTelemetryTest {
     @TempDir
     Path dataFolder;
 
-    private ServerMock server;
+    private SchedulingServer server;
 
     @BeforeEach
     void setUpServer() {
@@ -95,6 +98,40 @@ class PaperTelemetryTest {
         telemetry.close();
 
         assertEquals(1, Files.readAllLines(pendingReports(plugin)).size());
+    }
+
+    @Test
+    void usesTheSchedulerThatRunsOnThePlatform() {
+        Plugin plugin = MockBukkit.createMockPlugin();
+        List<String> runs = new ArrayList<>();
+
+        PaperTelemetry.serverExecutor(plugin, false).execute(() -> runs.add("main"));
+        assertEquals(List.of(), server.globalTasks);
+        server.getScheduler().performOneTick();
+        assertEquals(List.of("main"), runs);
+
+        PaperTelemetry.serverExecutor(plugin, true).execute(() -> runs.add("global"));
+        server.getScheduler().performOneTick();
+        assertEquals(List.of("main"), runs);
+        assertEquals(1, server.globalTasks.size());
+        server.globalTasks.getFirst().run();
+        assertEquals(List.of("main", "global"), runs);
+    }
+
+    @Test
+    void recognizesFolia() {
+        String marker = "io.papermc.paper.threadedregions.RegionizedServer";
+        assertFalse(PaperTelemetry.isFolia(server.getClass().getClassLoader()));
+        assertTrue(PaperTelemetry.isFolia(new ClassLoader(server.getClass().getClassLoader()) {
+            @Override
+            protected Class<?> findClass(String name) throws ClassNotFoundException {
+                if (!name.equals(marker)) throw new ClassNotFoundException(name);
+                ClassWriter type = new ClassWriter(0);
+                type.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name.replace('.', '/'), null, "java/lang/Object", null);
+                byte[] bytes = type.toByteArray();
+                return defineClass(name, bytes, 0, bytes.length);
+            }
+        }));
     }
 
     private static Path pendingReports(Plugin plugin) {
@@ -159,8 +196,10 @@ class PaperTelemetryTest {
         }
     }
 
-    /** Adds the region schedulers that MockBukkit does not implement. The global one runs on the next tick. */
+    /** Adds the region schedulers that MockBukkit lacks. Like on a paused Paper server, global tasks only pile up. */
     private static final class SchedulingServer extends ServerMock {
+
+        private final List<Runnable> globalTasks = new ArrayList<>();
 
         @Override
         public GlobalRegionScheduler getGlobalRegionScheduler() {
@@ -180,7 +219,7 @@ class PaperTelemetryTest {
         private <T> T proxy(Class<T> type) {
             return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (proxy, method, args) -> {
                 if (method.getName().equals("execute") && args.length == 2) {
-                    getScheduler().runTask((Plugin) args[0], (Runnable) args[1]);
+                    globalTasks.add((Runnable) args[1]);
                 }
                 return null;
             }));

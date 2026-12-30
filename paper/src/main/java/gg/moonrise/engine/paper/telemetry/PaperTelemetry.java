@@ -7,6 +7,8 @@ import gg.moonrise.engine.telemetry.TelemetryLogger;
 import org.bukkit.Server;
 import org.bukkit.plugin.Plugin;
 
+import java.util.concurrent.Executor;
+
 /**
  * Connects {@link Telemetry} to a Paper or Folia plugin.
  *
@@ -34,8 +36,8 @@ public final class PaperTelemetry {
     }
 
     /**
-     * Prepares a client with the version, data directory, logger and server state of a plugin. Hooks run on the global
-     * region thread, which is the main thread on Paper.
+     * Prepares a client with the version, data directory, logger and server state of a plugin. Hooks run on the main
+     * thread, on Folia on the global region thread.
      *
      * @param plugin the plugin to report
      * @return a builder that still needs an endpoint and a write key
@@ -46,12 +48,35 @@ public final class PaperTelemetry {
                 .pluginVersion(plugin.getPluginMeta().getVersion())
                 .dataDirectory(plugin.getDataFolder().toPath())
                 .logger(TelemetryLogger.of(plugin.getLogger()))
-                .serverExecutor(task -> server.getGlobalRegionScheduler().execute(plugin, task))
+                .serverExecutor(serverExecutor(plugin, isFolia(server.getClass().getClassLoader())))
                 .platform(() -> new PlatformSnapshot(
                         server.getName(),
                         server.getMinecraftVersion(),
                         server.getOnlinePlayers().size(),
                         server.getOnlineMode()
                 ));
+    }
+
+    /**
+     * Paper keeps running Bukkit tasks while it is paused without players ({@code pause-when-empty-seconds}), but not
+     * tasks of the global region. Folia supports only the latter.
+     */
+    static Executor serverExecutor(Plugin plugin, boolean folia) {
+        Server server = plugin.getServer();
+        return folia
+                ? task -> server.getGlobalRegionScheduler().execute(plugin, task)
+                : task -> server.getScheduler().runTask(plugin, task);
+    }
+
+    /**
+     * Looks for the class that Paper documents for detecting Folia.
+     */
+    static boolean isFolia(ClassLoader serverLoader) {
+        try {
+            Class.forName("io.papermc.paper.threadedregions.RegionizedServer", false, serverLoader);
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
     }
 }

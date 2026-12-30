@@ -29,6 +29,8 @@ public final class Telemetry implements AutoCloseable {
     private final CompletableFuture<Boolean> ready = new CompletableFuture<>();
     private final CompletableFuture<Void> closed = new CompletableFuture<>();
     private final Thread worker = newThread(this::run);
+    /** The thread that reads hooks and the server one last time, otherwise null. */
+    private volatile Thread finalReader;
 
     Telemetry(MetricRegistry metrics, Reporter reporter) {
         this.metrics = metrics;
@@ -199,21 +201,33 @@ public final class Telemetry implements AutoCloseable {
      */
     @Override
     public void close() {
-        if (Thread.currentThread() == worker) {
-            // A result listener closes the client. The worker cannot wait for itself.
-            closeAsync();
-            return;
-        }
-
+        // A result listener closes the client. The worker cannot wait for itself.
+        boolean wait = Thread.currentThread() != worker;
         try {
-            // Waits up to another second for a hook that is already running.
-            closeAsync().get(SAVE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+            // A hook closes the client while another close() waits for that hook. Waiting in turn would block both.
+            if (!shutDown() && isInHook()) wait = false;
+        } finally {
+            if (wait) awaitClosed();
+        }
+    }
+
+    private boolean isInHook() {
+        return finalReader == Thread.currentThread() || reporter.isReadingHooks();
+    }
+
+    private void awaitClosed() {
+        // The class loader is closed after this, so an earlier interrupt must not skip the wait for the files.
+        boolean interrupted = Thread.interrupted();
+        try {
+            closed.get(SAVE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            interrupted = true;
         } catch (TimeoutException e) {
             reporter.warn("Telemetry did not stop in time, its latest counts may be lost", null);
         } catch (ExecutionException e) {
             reporter.warn("Telemetry did not stop cleanly, its latest counts may be lost", e.getCause());
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
         }
     }
 
@@ -225,17 +239,36 @@ public final class Telemetry implements AutoCloseable {
      * @return completes when everything is saved and no telemetry thread is left
      */
     public CompletableFuture<Void> closeAsync() {
-        if (!reporter.stop()) return closed.copy();
+        shutDown();
+        return closed.copy();
+    }
+
+    /**
+     * Reads the last counts, which can take up to a second if a hook is already running, and starts saving them. An
+     * {@link Error} of a hook is passed on, but does not keep the client from stopping.
+     *
+     * @return false when the client was stopped before
+     */
+    private boolean shutDown() {
+        if (!reporter.stop()) return false;
 
         boolean enabled = reporter.isEnabled();
         PlatformSnapshot platform = null;
-        if (enabled) {
+        finalReader = Thread.currentThread();
+        try {
             // Before the interrupt, which could hit a hook on the worker halfway through.
-            reporter.readFinalCounts();
-            platform = reporter.finalPlatform();
+            if (enabled) {
+                try {
+                    reporter.readFinalCounts();
+                } finally {
+                    platform = reporter.finalPlatform();
+                }
+            }
+        } finally {
+            finalReader = null;
+            saveAndJoin(enabled, platform);
         }
-        saveAndJoin(enabled, platform);
-        return closed.copy();
+        return true;
     }
 
     private void saveAndJoin(boolean enabled, PlatformSnapshot platform) {

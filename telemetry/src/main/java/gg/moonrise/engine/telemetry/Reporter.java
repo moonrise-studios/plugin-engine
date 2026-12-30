@@ -203,7 +203,8 @@ final class Reporter {
         if (hooks.isHeldByCurrentThread()) return;
 
         try {
-            if (!hooks.tryLock(HOOK_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) {
+            // Without a timeout first, which also works on a thread that is already interrupted.
+            if (!hooks.tryLock() && !hooks.tryLock(HOOK_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) {
                 warn("A telemetry hook is still running, its latest counts are lost", null);
                 return;
             }
@@ -212,13 +213,28 @@ final class Reporter {
             warn("Interrupted while a telemetry hook is running, its latest counts are lost", null);
             return;
         }
+        Error failure = null;
         try {
             for (Metric metric : metrics.all()) {
-                if (metric instanceof Counts) metric.sampleSafely(settings.logger());
+                if (!(metric instanceof Counts)) continue;
+                try {
+                    metric.sampleSafely(settings.logger());
+                } catch (Error e) {
+                    // Not for us to handle, but the other hooks have counts too.
+                    if (failure == null) failure = e;
+                }
             }
         } finally {
             hooks.unlock();
         }
+        if (failure != null) throw failure;
+    }
+
+    /**
+     * Whether the current thread is inside a hook that was called for a report.
+     */
+    boolean isReadingHooks() {
+        return hooks.isHeldByCurrentThread();
     }
 
     /**

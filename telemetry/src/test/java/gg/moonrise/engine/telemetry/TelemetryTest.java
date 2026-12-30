@@ -47,6 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -298,6 +299,98 @@ class TelemetryTest {
         assertEquals(Status.CLOSED, telemetry.reportNow().get(5, TimeUnit.SECONDS).status());
         telemetry.closeAsync().get(5, TimeUnit.SECONDS);
         assertEquals(5, savedCounts());
+    }
+
+    @Test
+    void anErrorInAHookDoesNotStopTheShutdown() throws Exception {
+        AssertionError error = new AssertionError("broken hook");
+        Telemetry telemetry = builder().start();
+        telemetry.counts("broken", () -> { throw error; });
+        telemetry.counts("n", () -> Map.of("a", 3));
+        assertTrue(telemetry.ready().get(5, TimeUnit.SECONDS));
+
+        assertSame(error, assertThrows(AssertionError.class, telemetry::close));
+
+        assertTrue(telemetry.closeAsync().isDone(), "close() waits for the files before it passes the error on");
+        assertEquals(3, savedCounts());
+        assertEquals(List.of(), log);
+    }
+
+    @Test
+    void anErrorInThePlatformDoesNotStopTheShutdown() throws Exception {
+        AssertionError error = new AssertionError("broken platform");
+        Telemetry telemetry = builder().platform(() -> { throw error; }).start();
+        assertTrue(telemetry.ready().get(5, TimeUnit.SECONDS));
+
+        assertSame(error, assertThrows(AssertionError.class, telemetry::closeAsync));
+
+        telemetry.closeAsync().get(5, TimeUnit.SECONDS);
+        assertEquals(List.of(), log);
+    }
+
+    @Test
+    void closingOnAnInterruptedThreadKeepsNewEvents() throws Exception {
+        Telemetry telemetry = builder().start();
+        telemetry.counts("n", () -> Map.of("a", 3));
+        assertTrue(telemetry.ready().get(5, TimeUnit.SECONDS));
+
+        Thread.currentThread().interrupt();
+        telemetry.close();
+
+        assertTrue(Thread.interrupted(), "the interrupt is kept for the caller");
+        assertTrue(telemetry.closeAsync().isDone());
+        assertEquals(3, savedCounts());
+        assertEquals(List.of(), log);
+    }
+
+    @Test
+    void closingAgainInTheFinalReadDoesNotWaitForItself() throws Exception {
+        AtomicReference<Telemetry> client = new AtomicReference<>();
+        AtomicInteger platformReads = new AtomicInteger();
+        Telemetry telemetry = builder().platform(() -> {
+            platformReads.incrementAndGet();
+            client.get().close();
+            return new PlatformSnapshot("Paper", "1.21.8", 12, true);
+        }).start();
+        client.set(telemetry);
+        telemetry.counts("n", () -> {
+            telemetry.close();
+            return Map.of("a", 3);
+        });
+        assertTrue(telemetry.ready().get(5, TimeUnit.SECONDS));
+
+        telemetry.close();
+
+        assertEquals(1, platformReads.get());
+        assertEquals(3, savedCounts());
+        assertEquals(List.of(), log, "a wait that times out is logged");
+    }
+
+    @Test
+    void aHookAndAnotherThreadMayCloseTogether() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicLong events = new AtomicLong(3);
+        Telemetry telemetry = builder().serverExecutor(task -> Thread.ofPlatform().start(task)).start();
+        telemetry.counts("n", () -> {
+            long drained = events.getAndSet(0);
+            if (drained > 0) {
+                entered.countDown();
+                awaitQuietly(release);
+                telemetry.close();
+            }
+            return Map.of("a", drained);
+        });
+        telemetry.reportNow();
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+
+        Thread closing = Thread.ofPlatform().start(telemetry::close);
+        while (closing.getState() != Thread.State.TIMED_WAITING) Thread.onSpinWait();
+        release.countDown();
+        closing.join();
+
+        assertEquals(3, savedCounts());
+        assertEquals(List.of(), log, "a wait that times out is logged");
     }
 
     @Test

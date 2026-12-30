@@ -14,9 +14,11 @@ import io.papermc.paper.threadedregions.scheduler.AsyncScheduler;
 import io.papermc.paper.threadedregions.scheduler.GlobalRegionScheduler;
 import io.papermc.paper.threadedregions.scheduler.RegionScheduler;
 import org.bukkit.Server;
+import org.bukkit.plugin.IllegalPluginAccessException;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.PluginDescriptionFile;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +26,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.ServerMock;
+import org.mockbukkit.mockbukkit.scheduler.BukkitSchedulerMock;
 import org.springframework.asm.ClassWriter;
 import org.springframework.asm.Opcodes;
 
@@ -41,6 +44,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.logging.Logger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -75,10 +79,7 @@ class PaperTelemetryTest {
         server.addPlayer();
         Telemetry telemetry = MossPaper.CONTEXT.getBean(Telemetry.class);
         CompletableFuture<ReportResult> request = telemetry.reportNow();
-        while (!request.isDone()) {
-            server.getScheduler().performOneTick();
-            Thread.sleep(1);
-        }
+        tickUntil(request::isDone);
         assertEquals(Status.RETRYING, request.join().status());
 
         plugin.setEnabled(false);
@@ -114,10 +115,7 @@ class PaperTelemetryTest {
         assertFalse(request.isDone());
 
         plugin.setEnabled(true);
-        while (results.isEmpty() || !request.isDone()) {
-            server.getScheduler().performOneTick();
-            Thread.sleep(1);
-        }
+        tickUntil(() -> !results.isEmpty() && request.isDone());
         assertEquals(Status.RETRYING, results.remove().status());
         assertEquals(Status.RETRYING, request.join().status());
         assertEquals(List.of(Thread.currentThread()), readers);
@@ -163,6 +161,15 @@ class PaperTelemetryTest {
         assertEquals(Status.DISABLED, telemetry.reportNow().get().status());
         telemetry.closeAsync().get();
         MossPaper.CONTEXT.close();
+    }
+
+    private void tickUntil(BooleanSupplier done) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!done.getAsBoolean()) {
+            assertTrue(System.nanoTime() < deadline, "no report within five seconds");
+            server.getScheduler().performOneTick();
+            Thread.sleep(1);
+        }
     }
 
     /** A second client of the plugin that is due at once, with files of its own. */
@@ -280,10 +287,28 @@ class PaperTelemetryTest {
         }
     }
 
+    /** Refuses tasks of a plugin that is not enabled, like Paper and unlike MockBukkit. */
+    private static final class StrictScheduler extends BukkitSchedulerMock {
+
+        @Override
+        public synchronized BukkitTask runTask(Plugin plugin, Runnable task) {
+            if (!plugin.isEnabled()) {
+                throw new IllegalPluginAccessException("Plugin attempted to register task while disabled");
+            }
+            return super.runTask(plugin, task);
+        }
+    }
+
     /** Adds the region schedulers that MockBukkit lacks. Like on a paused Paper server, global tasks only pile up. */
     private static final class SchedulingServer extends ServerMock {
 
         private final List<Runnable> globalTasks = new ArrayList<>();
+        private final StrictScheduler scheduler = new StrictScheduler();
+
+        @Override
+        public BukkitSchedulerMock getScheduler() {
+            return scheduler;
+        }
 
         @Override
         public GlobalRegionScheduler getGlobalRegionScheduler() {

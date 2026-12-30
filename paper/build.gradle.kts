@@ -6,7 +6,7 @@ plugins {
 
 var id = "plugin-engine-paper"
 var domain = "gg.moonrise.engine"
-var apiVersion = "1.10.2"
+var apiVersion = "1.11.0"
 
 repositories {
     maven("https://repo1.maven.org/maven2/")
@@ -17,6 +17,7 @@ repositories {
 
 dependencies {
     implementation(project(":common"))
+    implementation(project(":telemetry"))
 
     // Paper
     compileOnly("io.papermc.paper:paper-api:1.21.8-R0.1-SNAPSHOT")
@@ -57,6 +58,9 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation("org.mockbukkit.mockbukkit:mockbukkit-v1.21:4.76.1")
     testImplementation("io.papermc.paper:paper-api:1.21.8-R0.1-SNAPSHOT")
+    testImplementation("gg.moonrise.moss:moss-common:1.2.3")
+    testImplementation("gg.moonrise.moss:moss-paper:1.2.3")
+    testImplementation("org.springframework:spring-context:6.2.13")
     testImplementation("net.kyori:adventure-text-serializer-plain:4.26.1")
     testImplementation("com.github.retrooper:packetevents-spigot:2.12.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -83,6 +87,7 @@ tasks.shadowJar {
 
 tasks.named<Jar>("sourcesJar") {
     from(project(":common").extensions.getByType<SourceSetContainer>().named("main").map { it.allSource })
+    from(project(":telemetry").extensions.getByType<SourceSetContainer>().named("main").map { it.allSource })
 }
 
 tasks.test {

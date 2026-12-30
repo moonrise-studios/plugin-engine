@@ -9,7 +9,7 @@ Organization: https://github.com/moonrise-studios
 
 ## What this library provides
 
-`plugin-engine` is split into four modules:
+`plugin-engine` is split into five modules:
 
 | Module | Artifact | Purpose |
 | --- | --- | --- |
@@ -17,6 +17,7 @@ Organization: https://github.com/moonrise-studios
 | paper | `gg.moonrise.engine:plugin-engine-paper` | Paper-specific implementations (plugin base class, schedulers, command registration, GUI framework, dialogs and themed dialog menus, universal toasts, item builder, jobs). |
 | bungeecord | `gg.moonrise.engine:plugin-engine-bungeecord` | BungeeCord-specific implementations (plugin base class, listener registration, Cloud command registration). |
 | velocity | `gg.moonrise.engine:plugin-engine-velocity` | Velocity-specific implementations (plugin base class, lifecycle integration, audiences, Cloud command registration). |
+| telemetry | `gg.moonrise.engine:plugin-engine-telemetry` | Anonymous usage statistics for a self-hosted collector, without dependencies. Bundled in the platform modules and usable without them. |
 
 ## Compatibility
 
@@ -38,9 +39,12 @@ needed. Older releases and snapshots remain on the Moonrise Maven repository
 (`https://repo.moonrise.gg/repository/maven-releases/` and `.../maven-snapshots/`); add it only to consume one of
 those.
 
+`1.11.0`, which adds telemetry, is not released yet. Until then use `1.10.2`, or
+[build this version from source](telemetry/README.md#before-the-release).
+
 ### Moss runtime
 
-Plugin Engine 1.10.2 uses Moss 1.2.3. Declare the matching artifact from the `gg.moonrise.moss` group in your build and make it available to your plugin at runtime.
+Plugin Engine 1.11.0 uses Moss 1.2.3. Declare the matching artifact from the `gg.moonrise.moss` group in your build and make it available to your plugin at runtime.
 
 | Platform | Moss artifact | Runtime setup |
 | --- | --- | --- |
@@ -56,7 +60,7 @@ repositories {
 }
 
 dependencies {
-    implementation("gg.moonrise.engine:plugin-engine-paper:1.10.2")
+    implementation("gg.moonrise.engine:plugin-engine-paper:1.11.0")
     compileOnly("gg.moonrise.moss:moss-paper:1.2.3") // Supplied by PaperPluginLoader
 }
 ```
@@ -70,7 +74,7 @@ For a Paper plugin using `PaperPluginLoader`, declare these dependencies from Ma
     <dependency>
         <groupId>gg.moonrise.engine</groupId>
         <artifactId>plugin-engine-paper</artifactId>
-        <version>1.10.2</version>
+        <version>1.11.0</version>
     </dependency>
     <dependency>
         <groupId>gg.moonrise.moss</groupId>
@@ -132,7 +136,7 @@ Declare the Velocity API as both `compileOnly` and `annotationProcessor` so Velo
 
 ```kotlin
 dependencies {
-    implementation("gg.moonrise.engine:plugin-engine-velocity:1.10.2")
+    implementation("gg.moonrise.engine:plugin-engine-velocity:1.11.0")
     implementation("gg.moonrise.moss:moss-velocity:1.2.3")
     implementation("org.springframework:spring-context:6.2.13")
     implementation("org.incendo:cloud-annotations:2.0.0")
@@ -897,6 +901,22 @@ Configuration<ExampleConfig> config = Configuration.config(
 String prefix = config.get().prefix;
 ```
 
+## Telemetry
+
+The platform modules include a small client for anonymous usage statistics. It is inert until a plugin starts it, and by default it sends nothing until the server owner agrees.
+
+```java
+@Bean
+public Telemetry telemetry(PaperPlugin plugin) {
+    return PaperTelemetry.builder(plugin)
+            .endpoint("https://telemetry.example.com")
+            .writeKey("the write key of your project")
+            .start();
+}
+```
+
+`BungeeTelemetry` and `VelocityTelemetry` do the same on proxies. Plugins without the engine can use `plugin-engine-telemetry` alone. See the [telemetry guide](telemetry/README.md) for metrics, consent, privacy, delivery and shading.
+
 ## Item building
 
 `ItemBuilder` simplifies `ItemStack` creation:
@@ -934,7 +954,7 @@ Publishing to Moonrise Nexus:
 
 ### Publishing to Maven Central
 
-Bump all four module versions together on `main`, then publish a GitHub release from that commit with a matching tag such as `1.10.1`. GitHub Actions tests the build and publishes the signed Common, Paper, BungeeCord, and Velocity artifacts. The **Maven Central** workflow can also be run manually against `main`.
+Bump all five module versions together on `main`, then publish a GitHub release from that commit with a matching tag such as `1.10.1`. GitHub Actions tests the build and publishes the signed Common, Paper, BungeeCord, Velocity, and Telemetry artifacts. The **Maven Central** workflow can also be run manually against `main`.
 
 GitHub Actions uses `MAVEN_CENTRAL_USERNAME` and `MAVEN_CENTRAL_PASSWORD` from a Sonatype user token with publishing access to `gg.moonrise`. Set `MAVEN_CENTRAL_SIGNING_KEY` to the ASCII-armored private key and `MAVEN_CENTRAL_SIGNING_PASSWORD` to its passphrase. The public key must be available from a keyserver supported by Central.
 

@@ -6,7 +6,7 @@ plugins {
 
 var id = "plugin-engine-velocity"
 var domain = "gg.moonrise.engine"
-var apiVersion = "1.10.2"
+var apiVersion = "1.11.0"
 
 repositories {
     maven("https://repo1.maven.org/maven2/")
@@ -16,6 +16,7 @@ repositories {
 
 dependencies {
     implementation(project(":common"))
+    implementation(project(":telemetry"))
 
     // Velocity
     compileOnly("com.velocitypowered:velocity-api:3.4.0-SNAPSHOT")
@@ -79,6 +80,7 @@ tasks.shadowJar {
 
 tasks.named<Jar>("sourcesJar") {
     from(project(":common").extensions.getByType<SourceSetContainer>().named("main").map { it.allSource })
+    from(project(":telemetry").extensions.getByType<SourceSetContainer>().named("main").map { it.allSource })
 }
 
 tasks.test {

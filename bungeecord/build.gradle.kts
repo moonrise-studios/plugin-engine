@@ -6,7 +6,7 @@ plugins {
 
 var id = "plugin-engine-bungeecord"
 var domain = "gg.moonrise.engine"
-var apiVersion = "1.10.2"
+var apiVersion = "1.11.0"
 
 repositories {
     maven("https://repo1.maven.org/maven2/")
@@ -16,6 +16,7 @@ repositories {
 
 dependencies {
     implementation(project(":common"))
+    implementation(project(":telemetry"))
 
     // BungeeCord
     compileOnly("net.md-5:bungeecord-api:1.21-R0.5-SNAPSHOT")
@@ -50,6 +51,8 @@ dependencies {
     // Testing
     testImplementation(platform("org.junit:junit-bom:5.12.2"))
     testImplementation("org.junit.jupiter:junit-jupiter")
+    testImplementation("net.md-5:bungeecord-api:1.21-R0.5-SNAPSHOT")
+    testImplementation("org.mockito:mockito-core:5.14.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -74,6 +77,7 @@ tasks.shadowJar {
 
 tasks.named<Jar>("sourcesJar") {
     from(project(":common").extensions.getByType<SourceSetContainer>().named("main").map { it.allSource })
+    from(project(":telemetry").extensions.getByType<SourceSetContainer>().named("main").map { it.allSource })
 }
 
 tasks.test {

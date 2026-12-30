@@ -4,6 +4,8 @@ Java 21 library. Start in the module that owns the change.
 
 - `common/` holds platform-neutral APIs. Keep server dependencies in `paper/`, `velocity/`
   or `bungeecord/`. Match the platform's lifecycle and thread ownership.
+- `telemetry/` is also published for plugins without the engine. Keep it free of dependencies and
+  server types. Its wire format is fixed, see [its README](telemetry/README.md#wire-format).
 - Platform modules depend on Moss for Spring discovery and lifecycle hooks.
   For setup changes check the relevant [README](README.md) compatibility and bootstrap sections.
 - Check `settings.gradle.kts` and the affected module's build script for dependency changes.

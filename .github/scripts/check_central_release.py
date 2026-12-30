@@ -54,13 +54,13 @@ def main():
     parser.add_argument("--published", action="store_true")
     parser.add_argument("--wait-minutes", type=float, default=60,
                         help="with --published: how long to wait for the release to appear on Maven Central")
-    parser.add_argument("poms", nargs=4, type=Path)
+    parser.add_argument("poms", nargs=5, type=Path)
     args = parser.parse_args()
 
     coordinates = [publication(path) for path in args.poms]
     versions = {version for _, _, version in coordinates}
     if len(versions) != 1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", next(iter(versions)) or ""):
-        raise SystemExit(f"Expected one stable version across all four modules, got {versions}")
+        raise SystemExit(f"Expected one stable version across all five modules, got {versions}")
     version = versions.pop()
     tag = os.environ.get("CENTRAL_RELEASE_TAG", "")
     if tag and tag.removeprefix("v") != version:
@@ -74,7 +74,7 @@ def main():
     if existing and len(existing) != len(coordinates):
         raise SystemExit(f"Partial release on Maven Central for {version}: {existing}")
     if existing:
-        print(f"All four publications already exist on Maven Central for {version}.")
+        print(f"All five publications already exist on Maven Central for {version}.")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         print(f"publish={'false' if existing else 'true'}", file=output)
 

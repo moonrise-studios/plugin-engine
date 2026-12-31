@@ -12,6 +12,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.incendo.cloud.annotations.AnnotationParser;
+import org.incendo.cloud.annotations.Argument;
 import org.incendo.cloud.annotations.Command;
 import org.incendo.cloud.annotations.Permission;
 import org.incendo.cloud.exception.NoPermissionException;
@@ -21,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockbukkit.mockbukkit.MockBukkit;
 import org.mockbukkit.mockbukkit.entity.PlayerMock;
+import org.mockbukkit.mockbukkit.plugin.PluginMock;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -42,9 +44,11 @@ class PaperCommandManagerTest extends MockBukkitTest {
     void registerAnnotatedCommands() {
         server.addSimpleWorld("world");
         player = server.addPlayer("Steve");
-        manager = PaperCommandManager.builder()
-                .executionCoordinator(ExecutionCoordinator.simpleCoordinator())
-                .buildOnEnable(MockBukkit.createMockPlugin("Example"));
+        PluginMock.builder().withPluginName("Example").withOnEnable(plugin -> {
+            manager = PaperCommandManager.builder()
+                    .executionCoordinator(ExecutionCoordinator.simpleCoordinator())
+                    .buildOnEnable(plugin);
+        }).build();
         new AnnotationParser<>(manager, CommandSourceStack.class).parse(new Commands());
     }
 
@@ -120,22 +124,22 @@ class PaperCommandManagerTest extends MockBukkitTest {
     private final class Commands {
 
         @Command("test player <value>")
-        public void player(CommandSourceStack source, Player value) {
+        public void player(CommandSourceStack source, @Argument("value") Player value) {
             received.add(value);
         }
 
         @Command("test world <value>")
-        public void world(CommandSourceStack source, World value) {
+        public void world(CommandSourceStack source, @Argument("value") World value) {
             received.add(value);
         }
 
         @Command("test material <value>")
-        public void material(CommandSourceStack source, Material value) {
+        public void material(CommandSourceStack source, @Argument("value") Material value) {
             received.add(value);
         }
 
         @Command("test key <value>")
-        public void key(CommandSourceStack source, @DefaultNamespace("example") NamespacedKey value) {
+        public void key(CommandSourceStack source, @Argument("value") @DefaultNamespace("example") NamespacedKey value) {
             received.add(value);
         }
 

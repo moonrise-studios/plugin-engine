@@ -24,12 +24,12 @@
 package gg.moonrise.engine.commands.bukkit.parser;
 
 import gg.moonrise.engine.commands.bukkit.data.ProtoItemStack;
+import gg.moonrise.engine.commands.bukkit.internal.ServerArgumentParser;
 import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
 import java.util.concurrent.CompletableFuture;
 import org.bukkit.Material;
 import org.bukkit.inventory.ItemStack;
 import org.checkerframework.checker.nullness.qual.NonNull;
-import org.incendo.cloud.brigadier.parser.WrappedBrigadierParser;
 import org.incendo.cloud.component.CommandComponent;
 import org.incendo.cloud.context.CommandContext;
 import org.incendo.cloud.context.CommandInput;
@@ -72,7 +72,7 @@ public class ItemStackParser<C> implements ArgumentParser.FutureArgumentParser<C
      * Create a new {@link ItemStackParser}.
      */
     public ItemStackParser() {
-        this.parser = new WrappedBrigadierParser<C, ItemStack>(ArgumentTypes::itemStack)
+        this.parser = new ServerArgumentParser<C, ItemStack>(ArgumentTypes::itemStack)
                 .flatMapSuccess((ctx, item) -> ArgumentParseResult.successFuture(new ProtoItemStackImpl(item)));
     }
 

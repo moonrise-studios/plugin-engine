@@ -2,8 +2,10 @@ package gg.moonrise.engine.commands.paper.internal;
 
 import com.mojang.brigadier.tree.CommandNode;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
+import io.papermc.paper.command.brigadier.CommandSourceStackSuggestionContext;
 import io.papermc.paper.command.brigadier.Commands;
 import io.papermc.paper.command.brigadier.PaperCommands;
+import net.minecraft.commands.ParseContext;
 
 /**
  * Access to the Paper server internals that have no API replacement.
@@ -31,6 +33,34 @@ public final class PaperInternals {
         boolean previous = stack.bypassSelectorPermissions;
         stack.bypassSelectorPermissions = bypass;
         return previous;
+    }
+
+    /**
+     * Returns the source that server argument types parse with since Paper 26.4. Earlier versions have no such
+     * context and fail with a {@link LinkageError}.
+     *
+     * @param source command source
+     * @return parse context, or the given source if it was not created by the server
+     */
+    public static Object parseContext(CommandSourceStack source) {
+        if (!(source instanceof net.minecraft.commands.CommandSourceStack stack)) {
+            return source;
+        }
+        return ParseContext.of(stack);
+    }
+
+    /**
+     * Returns the source that server argument types suggest with since Paper 26.4. Earlier versions have no such
+     * context and fail with a {@link LinkageError}.
+     *
+     * @param source command source
+     * @return suggestion context, or the given source if it was not created by the server
+     */
+    public static Object suggestionContext(CommandSourceStack source) {
+        if (!(source instanceof net.minecraft.commands.CommandSourceStack stack)) {
+            return source;
+        }
+        return CommandSourceStackSuggestionContext.from(source.getSender(), stack);
     }
 
     /**

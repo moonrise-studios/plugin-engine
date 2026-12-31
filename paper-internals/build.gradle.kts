@@ -11,6 +11,18 @@ dependencies {
     paperweight.paperDevBundle("1.21.8-R0.1-SNAPSHOT")
 }
 
+// Signatures of internals that only exist in Paper versions newer than the dev bundle. They are compiled against
+// but never packaged: on older versions the calls fail with a LinkageError, which callers handle.
+val stubs = sourceSets.create("stubs")
+
+paperweight.addServerDependencyTo.set(
+    listOf(configurations.compileOnly.get(), configurations[stubs.compileOnlyConfigurationName])
+)
+
+dependencies {
+    compileOnly(stubs.output)
+}
+
 java {
     toolchain {
         languageVersion.set(JavaLanguageVersion.of(21))

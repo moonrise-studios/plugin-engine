@@ -24,12 +24,12 @@
 package gg.moonrise.engine.commands.bukkit.parser;
 
 import gg.moonrise.engine.commands.bukkit.data.BlockPredicate;
+import gg.moonrise.engine.commands.bukkit.internal.ServerArgumentParser;
 import io.papermc.paper.command.brigadier.argument.ArgumentTypes;
 import io.papermc.paper.command.brigadier.argument.predicate.BlockInWorldPredicate;
 import java.util.concurrent.CompletableFuture;
 import org.bukkit.block.Block;
 import org.checkerframework.checker.nullness.qual.NonNull;
-import org.incendo.cloud.brigadier.parser.WrappedBrigadierParser;
 import org.incendo.cloud.component.CommandComponent;
 import org.incendo.cloud.context.CommandContext;
 import org.incendo.cloud.context.CommandInput;
@@ -74,7 +74,7 @@ public final class BlockPredicateParser<C> implements ArgumentParser.FutureArgum
      *
      */
     public BlockPredicateParser() {
-        this.parser = new WrappedBrigadierParser<C, BlockInWorldPredicate>(ArgumentTypes::blockInWorldPredicate)
+        this.parser = new ServerArgumentParser<C, BlockInWorldPredicate>(ArgumentTypes::blockInWorldPredicate)
                 .flatMapSuccess((ctx, predicate) -> ArgumentParseResult.successFuture(new BlockPredicateImpl(predicate, false)));
     }
 

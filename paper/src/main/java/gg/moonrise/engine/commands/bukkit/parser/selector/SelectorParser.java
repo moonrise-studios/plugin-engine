@@ -27,6 +27,7 @@ import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import gg.moonrise.engine.commands.bukkit.BukkitCommandContextKeys;
+import gg.moonrise.engine.commands.bukkit.internal.ServerArgumentParser;
 import gg.moonrise.engine.commands.paper.internal.PaperInternals;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import io.papermc.paper.command.brigadier.MessageComponentSerializer;
@@ -54,8 +55,9 @@ import org.incendo.cloud.suggestion.SuggestionProvider;
 /**
  * Shared behaviour of the entity selector parsers.
  *
- * <p>Selectors are resolved on the sender's scheduler, and work for senders without the
- * {@code minecraft.command.selector} permission: access is governed by the permission of the command.</p>
+ * <p>Selectors are resolved on the sender's scheduler. Resolving them does not need the
+ * {@code minecraft.command.selector} permission, as in Cloud. The server still checks it when it parses a typed
+ * command, before this parser runs.</p>
  *
  * @param <C> command sender type
  * @param <E> selected entity type
@@ -68,10 +70,10 @@ abstract class SelectorParser<C, E extends Entity, R extends SelectorArgumentRes
 
     private static final AtomicBoolean WARNED = new AtomicBoolean();
 
-    private final WrappedBrigadierParser<C, R> parser;
+    private final ServerArgumentParser<C, R> parser;
 
     SelectorParser(final Supplier<ArgumentType<R>> argumentType) {
-        this.parser = new WrappedBrigadierParser<>(argumentType);
+        this.parser = new ServerArgumentParser<>(argumentType);
     }
 
     /**
@@ -156,8 +158,8 @@ abstract class SelectorParser<C, E extends Entity, R extends SelectorArgumentRes
             if (WARNED.compareAndSet(false, true)) {
                 Logger.getLogger(SelectorParser.class.getName()).log(
                         Level.WARNING,
-                        "This Paper version changed its selector permission check."
-                                + " Senders now need minecraft.command.selector to use selectors such as @a.",
+                        "This Paper version changed its selector permission check. Selectors such as @a"
+                                + " now need minecraft.command.selector in flags and commands run from code too.",
                         error
                 );
             }

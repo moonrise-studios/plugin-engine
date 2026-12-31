@@ -41,7 +41,7 @@ those.
 
 ### Moss runtime
 
-Plugin Engine 1.10.2 uses Moss 1.2.3. Declare the matching artifact from the `gg.moonrise.moss` group in your build and make it available to your plugin at runtime.
+Plugin Engine 1.11.0 uses Moss 1.2.3. Declare the matching artifact from the `gg.moonrise.moss` group in your build and make it available to your plugin at runtime.
 
 | Platform | Moss artifact | Runtime setup |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ repositories {
 }
 
 dependencies {
-    implementation("gg.moonrise.engine:plugin-engine-paper:1.10.2")
+    implementation("gg.moonrise.engine:plugin-engine-paper:1.11.0")
     compileOnly("gg.moonrise.moss:moss-paper:1.2.3") // Supplied by PaperPluginLoader
 }
 ```
@@ -71,7 +71,7 @@ For a Paper plugin using `PaperPluginLoader`, declare these dependencies from Ma
     <dependency>
         <groupId>gg.moonrise.engine</groupId>
         <artifactId>plugin-engine-paper</artifactId>
-        <version>1.10.2</version>
+        <version>1.11.0</version>
     </dependency>
     <dependency>
         <groupId>gg.moonrise.moss</groupId>
@@ -133,7 +133,7 @@ Declare the Velocity API as both `compileOnly` and `annotationProcessor` so Velo
 
 ```kotlin
 dependencies {
-    implementation("gg.moonrise.engine:plugin-engine-velocity:1.10.2")
+    implementation("gg.moonrise.engine:plugin-engine-velocity:1.11.0")
     implementation("gg.moonrise.moss:moss-velocity:1.2.3")
     implementation("org.springframework:spring-context:6.2.13")
     implementation("org.incendo:cloud-annotations:2.1.0")
@@ -273,7 +273,7 @@ The registries use the command managers in `gg.moonrise.engine.commands`. They r
 using its platform-neutral half (`cloud-core`, `cloud-annotations`, `cloud-brigadier`). Command builders, annotations,
 parsers, suggestions, permissions and exception handling therefore work as documented for Cloud. The managers are ported
 from Incendo's [cloud-minecraft](https://github.com/Incendo/cloud-minecraft) under the
-[MIT License](licenses/cloud-minecraft.txt) and are available in releases after 1.10.2.
+[MIT License](licenses/cloud-minecraft.txt) and are available since 1.11.0.
 
 The managers also work without Spring or the engine's plugin base classes:
 

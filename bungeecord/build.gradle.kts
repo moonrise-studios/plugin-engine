@@ -6,7 +6,7 @@ plugins {
 
 var id = "plugin-engine-bungeecord"
 var domain = "gg.moonrise.engine"
-var apiVersion = "1.10.2"
+var apiVersion = "1.11.0"
 
 repositories {
     maven("https://repo1.maven.org/maven2/")
@@ -21,8 +21,7 @@ dependencies {
     compileOnly("net.md-5:bungeecord-api:1.21-R0.5-SNAPSHOT")
 
     // Cloud Command Framework
-    compileOnly("org.incendo:cloud-annotations:2.0.0")
-    compileOnly("org.incendo:cloud-bungee:2.0.0-beta.10")
+    compileOnly("org.incendo:cloud-annotations:2.1.0")
 
     // Moss
     compileOnly("gg.moonrise.moss:moss-common:1.2.3")
@@ -70,6 +69,7 @@ tasks.shadowJar {
     archiveBaseName.set(id)
     archiveVersion.set(apiVersion)
     archiveClassifier.set("")
+    from(rootProject.file("licenses")) { into("META-INF/licenses") }
 }
 
 tasks.named<Jar>("sourcesJar") {

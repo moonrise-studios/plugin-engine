@@ -9,5 +9,6 @@ pluginManagement {
 rootProject.name = "plugin-engine"
 include("common")
 include("paper")
+include("paper-internals")
 include("bungeecord")
 include("velocity")

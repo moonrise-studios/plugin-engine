@@ -6,7 +6,7 @@ plugins {
 
 var id = "plugin-engine-common"
 var domain = "gg.moonrise.engine"
-var apiVersion = "1.10.2"
+var apiVersion = "1.11.0"
 
 repositories {
     maven("https://repo1.maven.org/maven2/")
@@ -15,8 +15,8 @@ repositories {
 
 dependencies {
     // Cloud Command Framework
-    compileOnly("org.incendo:cloud-annotations:2.0.0")
-    compileOnly("org.incendo:cloud-core:2.0.0")
+    compileOnly("org.incendo:cloud-annotations:2.1.0")
+    compileOnly("org.incendo:cloud-core:2.1.0")
 
     // Moss
     compileOnly("gg.moonrise.moss:moss-common:1.2.3")

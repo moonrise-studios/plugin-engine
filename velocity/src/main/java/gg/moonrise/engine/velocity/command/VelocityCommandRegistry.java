@@ -3,6 +3,7 @@ package gg.moonrise.engine.velocity.command;
 import com.velocitypowered.api.command.CommandSource;
 import com.velocitypowered.api.plugin.PluginContainer;
 import com.velocitypowered.api.proxy.ProxyServer;
+import gg.moonrise.engine.commands.velocity.VelocityCommandManager;
 import gg.moonrise.engine.command.CloudArgument;
 import gg.moonrise.engine.velocity.VelocityPlugin;
 import gg.moonrise.moss.spring.Enableable;
@@ -14,7 +15,6 @@ import org.incendo.cloud.annotations.AnnotationParser;
 import org.incendo.cloud.execution.ExecutionCoordinator;
 import org.incendo.cloud.parser.ParserDescriptor;
 import org.incendo.cloud.parser.ParserRegistry;
-import org.incendo.cloud.velocity.VelocityCommandManager;
 
 @SpringComponent
 @RequiredArgsConstructor

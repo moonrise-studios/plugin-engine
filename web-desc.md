@@ -34,7 +34,7 @@ Because it integrates with Moss and Moonrise's package ecosystem, Plugin Engine 
 
 - Java 21
 - Paper-focused module plus shared common module
-- Command abstractions built around Incendo Cloud
+- Command managers for Paper, BungeeCord and Velocity with Cloud-compatible annotations
 - Scheduler APIs for sync, async, entity, and location-safe work
 - GUI framework for chest, hopper, and paginated interfaces
 - MiniMessage, localization, placeholder, and config helpers

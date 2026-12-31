@@ -3,7 +3,6 @@ pluginManagement {
         maven("https://repo1.maven.org/maven2/")
         mavenCentral()
         gradlePluginPortal()
-        maven("https://repo.papermc.io/repository/maven-public/")
     }
 }
 

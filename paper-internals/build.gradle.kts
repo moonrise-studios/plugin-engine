@@ -2,7 +2,7 @@ import io.papermc.paperweight.userdev.ReobfArtifactConfiguration
 
 plugins {
     id("java")
-    id("io.papermc.paperweight.userdev") version "2.0.0-beta.24"
+    id("io.papermc.paperweight.userdev") version "2.0.0-beta.23"
 }
 
 // The only code compiled against the Paper server instead of its API. It is shaded into :paper and is not

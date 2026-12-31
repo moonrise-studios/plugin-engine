@@ -271,7 +271,9 @@ public final class ExampleVelocityCommand implements VelocityCommand {
 The registries use the command managers in `gg.moonrise.engine.commands`. They replace the platform half of
 [Cloud](https://github.com/Incendo/cloud) (`cloud-paper`, `cloud-bukkit`, `cloud-velocity`, `cloud-bungee`) and keep
 using its platform-neutral half (`cloud-core`, `cloud-annotations`, `cloud-brigadier`). Command builders, annotations,
-parsers, suggestions, permissions and exception handling therefore work exactly as documented for Cloud.
+parsers, suggestions, permissions and exception handling therefore work as documented for Cloud. The managers are ported
+from Incendo's [cloud-minecraft](https://github.com/Incendo/cloud-minecraft) under the
+[MIT License](licenses/cloud-minecraft.txt) and are available in releases after 1.10.2.
 
 The managers also work without Spring or the engine's plugin base classes:
 
@@ -287,17 +289,21 @@ new AnnotationParser<>(manager, CommandSourceStack.class).parse(new ExampleComma
 `BungeeCommandManager` keep Cloud's constructors.
 
 On Paper, argument types come from Paper's `ArgumentTypes` API instead of server internals found through reflection.
-Three small internals without an API remain, isolated in the `paper-internals` module: letting senders without
-`minecraft.command.selector` use selectors in commands they may run, and adding or removing commands after startup.
-If a Paper version changes one of them, only that feature is affected: selectors then need the permission, or the late
-change fails with an error.
+A few internals without an API remain, isolated in the `paper-internals` module: adding or removing commands after
+startup, the context that selector, item and block arguments need since Paper 26.4, and selectors in flags and in
+commands run from code for senders without `minecraft.command.selector`. If a Paper version changes one of them, only
+that feature is affected.
+
+Players need `minecraft.command.selector` to type a selector such as `@a` as a normal argument, as with Cloud: Paper
+checks it before the command manager runs. Since Paper 26.4 they also need it for selectors in flags.
 
 #### Migrating from Cloud
 
 1. Remove `cloud-paper`, `cloud-bukkit`, `cloud-velocity` and `cloud-bungee`. Keep or add `cloud-annotations`, and
    `cloud-brigadier` on Paper and Velocity. `PaperPluginLoader` already resolves them; it no longer resolves
-   `cloud-paper`, so a plugin that still imports it must migrate or list it in `libraries()`.
-2. Rename the packages. Annotated methods and command builders need no other change:
+   `cloud-paper`. A plugin that creates its own Cloud manager can keep it by listing `cloud-paper` in `libraries()`.
+   Commands registered through `PaperCommandRegistry` must rename their imports.
+2. Rename the packages (GNU `sed`). Annotated methods and command builders need no other change:
 
    ```shell
    grep -rlE 'org\.incendo\.cloud\.(paper|bukkit|velocity|bungee)' src | xargs sed -i -E \
@@ -307,8 +313,14 @@ change fails with an error.
 Differences from Cloud:
 
 - `LegacyPaperCommandManager`, `BukkitCommandManager`, Commodore support and the suggestion listeners are gone. Use
-  `PaperCommandManager`, whose base sender is `CommandSourceStack`. A manager typed on `CommandSender` needs a
-  `SenderMapper`, or `PaperSimpleSenderMapper`.
+  `PaperCommandManager`, whose base sender is `CommandSourceStack`. A manager typed on `CommandSender` needs its own
+  `SenderMapper<CommandSourceStack, CommandSender>`. `PaperSimpleSenderMapper` is the alternative if you retype commands
+  to `Source`, `PlayerSource` and similar.
+- `cloud-paper-signed-arguments` is not supported. Remove it: messages would arrive unsigned, and without `cloud-paper`
+  the manager cannot be created.
+- `SelectorUnsupportedException` is gone because selectors are always supported, and so are Cloud's `bukkit.internal`
+  reflection helpers. Map custom parsers with `brigadierManager().registerMapping(...)` and Paper's `ArgumentTypes`.
+- Block predicates return `false` for blocks in unloaded chunks. Cloud throws a `NullPointerException` on Paper 1.21.8.
 - A subcommand added to an existing root after startup (with `ManagerSetting.ALLOW_UNSAFE_REGISTRATION`) works
   immediately.
 - `ProtoItemStack#createItemStack` reports an oversized stack with its own message instead of Minecraft's.

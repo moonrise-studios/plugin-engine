@@ -69,6 +69,7 @@ tasks.shadowJar {
     archiveBaseName.set(id)
     archiveVersion.set(apiVersion)
     archiveClassifier.set("")
+    from(rootProject.file("licenses")) { into("META-INF/licenses") }
 }
 
 tasks.named<Jar>("sourcesJar") {

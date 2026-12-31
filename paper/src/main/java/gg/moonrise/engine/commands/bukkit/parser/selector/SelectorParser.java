@@ -57,7 +57,7 @@ import org.incendo.cloud.suggestion.SuggestionProvider;
  *
  * <p>Selectors are resolved on the sender's scheduler. Resolving them does not need the
  * {@code minecraft.command.selector} permission, as in Cloud. The server still checks it when it parses a typed
- * command, before this parser runs.</p>
+ * command, before this parser runs. Since Paper 26.4, parsing and suggesting here check it as well.</p>
  *
  * @param <C> command sender type
  * @param <E> selected entity type

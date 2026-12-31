@@ -290,12 +290,13 @@ new AnnotationParser<>(manager, CommandSourceStack.class).parse(new ExampleComma
 
 On Paper, argument types come from Paper's `ArgumentTypes` API instead of server internals found through reflection.
 A few internals without an API remain, isolated in the `paper-internals` module: adding or removing commands after
-startup, the context that selector, item and block arguments need since Paper 26.4, and selectors in flags and in
-commands run from code for senders without `minecraft.command.selector`. If a Paper version changes one of them, only
+startup, the context that selector, item and block arguments need since Paper 26.4, and, before 26.4, selectors in
+flags and in commands run from code for senders without `minecraft.command.selector`. If a Paper version changes one of them, only
 that feature is affected.
 
 Players need `minecraft.command.selector` to type a selector such as `@a` as a normal argument, as with Cloud: Paper
-checks it before the command manager runs. Since Paper 26.4 they also need it for selectors in flags.
+checks it before the command manager runs. Since Paper 26.4 they also need it for selectors in flags and in
+commands run from code.
 
 #### Migrating from Cloud
 

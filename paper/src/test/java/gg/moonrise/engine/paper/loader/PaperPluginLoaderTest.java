@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PaperPluginLoaderTest {
 
     @Test
-    void registersStableCloudPaperRuntime() throws ReflectiveOperationException {
+    void registersTheCommandRuntimeWithoutCloudPaper() throws ReflectiveOperationException {
         CapturingClasspathBuilder builder = new CapturingClasspathBuilder();
         PaperPluginLoader loader = new PaperPluginLoader() {
         };
@@ -31,9 +31,10 @@ class PaperPluginLoaderTest {
                 .map(dependency -> dependency.getArtifact().toString())
                 .toList();
 
-        assertTrue(coordinates.contains("org.incendo:cloud-paper:jar:2.0.1"));
-        assertFalse(coordinates.contains("org.incendo:cloud-paper:jar:2.0.0"));
-        assertFalse(coordinates.contains("org.incendo:cloud-paper:jar:2.0.0-beta.10"));
+        assertTrue(coordinates.contains("org.incendo:cloud-core:jar:2.1.0"));
+        assertTrue(coordinates.contains("org.incendo:cloud-brigadier:jar:2.0.1"));
+        assertTrue(coordinates.contains("org.incendo:cloud-annotations:jar:2.1.0"));
+        assertFalse(coordinates.stream().anyMatch(value -> value.startsWith("org.incendo:cloud-paper:")));
     }
 
     @Test
@@ -57,11 +58,11 @@ class PaperPluginLoaderTest {
 
     @Test
     void libraryReplacesTheEngineDefaultWithTheSameArtifact() throws ReflectiveOperationException {
-        List<String> coordinates = resolvedCoordinates(loader(List.of("org.incendo:cloud-paper:2.0.2")));
+        List<String> coordinates = resolvedCoordinates(loader(List.of("org.incendo:cloud-core:2.1.1")));
 
-        assertEquals(1, coordinates.stream().filter(value -> value.startsWith("org.incendo:cloud-paper:")).count());
-        assertTrue(coordinates.contains("org.incendo:cloud-paper:jar:2.0.2"));
-        assertTrue(coordinates.contains("org.incendo:cloud-annotations:jar:2.0.0"));
+        assertEquals(1, coordinates.stream().filter(value -> value.startsWith("org.incendo:cloud-core:")).count());
+        assertTrue(coordinates.contains("org.incendo:cloud-core:jar:2.1.1"));
+        assertTrue(coordinates.contains("org.incendo:cloud-annotations:jar:2.1.0"));
     }
 
     @Test
@@ -69,7 +70,7 @@ class PaperPluginLoaderTest {
         List<String> coordinates = resolvedCoordinates(loader(List.of("com.github.ben-manes.caffeine:caffeine:3.2.3")));
 
         assertEquals("com.github.ben-manes.caffeine:caffeine:jar:3.2.3", coordinates.getLast());
-        assertTrue(coordinates.contains("org.incendo:cloud-paper:jar:2.0.1"));
+        assertTrue(coordinates.contains("org.incendo:cloud-core:jar:2.1.0"));
     }
 
     @Test

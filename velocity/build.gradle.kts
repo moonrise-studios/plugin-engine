@@ -21,8 +21,8 @@ dependencies {
     compileOnly("com.velocitypowered:velocity-api:3.4.0-SNAPSHOT")
 
     // Cloud Command Framework
-    compileOnly("org.incendo:cloud-annotations:2.0.0")
-    compileOnly("org.incendo:cloud-velocity:2.0.0-beta.10")
+    compileOnly("org.incendo:cloud-annotations:2.1.0")
+    compileOnly("org.incendo:cloud-brigadier:2.0.1")
 
     // Moss
     compileOnly("gg.moonrise.moss:moss-common:1.2.3")
@@ -50,8 +50,8 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:5.12.2"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation("com.velocitypowered:velocity-api:3.4.0-SNAPSHOT")
-    testImplementation("org.incendo:cloud-annotations:2.0.0")
-    testImplementation("org.incendo:cloud-velocity:2.0.0-beta.10")
+    testImplementation("org.incendo:cloud-annotations:2.1.0")
+    testImplementation("org.incendo:cloud-brigadier:2.0.1")
     testImplementation("gg.moonrise.moss:moss-common:1.2.3")
     testImplementation("gg.moonrise.moss:moss-velocity:1.2.3")
     testImplementation("org.springframework:spring-context:6.2.13")

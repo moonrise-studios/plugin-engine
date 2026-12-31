@@ -1,5 +1,6 @@
 package gg.moonrise.engine.paper.command;
 
+import gg.moonrise.engine.commands.paper.PaperCommandManager;
 import gg.moonrise.engine.command.CloudArgument;
 import gg.moonrise.engine.paper.PaperPlugin;
 import gg.moonrise.moss.spring.Enableable;
@@ -9,7 +10,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.incendo.cloud.annotations.AnnotationParser;
 import org.incendo.cloud.execution.ExecutionCoordinator;
-import org.incendo.cloud.paper.PaperCommandManager;
 import org.incendo.cloud.parser.ParserDescriptor;
 import org.incendo.cloud.parser.ParserRegistry;
 

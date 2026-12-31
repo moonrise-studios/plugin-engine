@@ -17,13 +17,14 @@ repositories {
 
 dependencies {
     implementation(project(":common"))
+    implementation(project(":paper-internals"))
 
     // Paper
     compileOnly("io.papermc.paper:paper-api:1.21.8-R0.1-SNAPSHOT")
 
     // Cloud Command Framework
-    compileOnly("org.incendo:cloud-annotations:2.0.0")
-    compileOnly("org.incendo:cloud-paper:2.0.1")
+    compileOnly("org.incendo:cloud-annotations:2.1.0")
+    compileOnly("org.incendo:cloud-brigadier:2.0.1")
 
     // Moss
     compileOnly("gg.moonrise.moss:moss-common:1.2.3")
@@ -59,6 +60,9 @@ dependencies {
     testImplementation("io.papermc.paper:paper-api:1.21.8-R0.1-SNAPSHOT")
     testImplementation("net.kyori:adventure-text-serializer-plain:4.26.1")
     testImplementation("com.github.retrooper:packetevents-spigot:2.12.1")
+    testImplementation("org.incendo:cloud-annotations:2.1.0")
+    testImplementation("org.incendo:cloud-brigadier:2.0.1")
+    testImplementation("org.incendo:cloud-paper:2.0.1") // public API that DropInCompatibilityTest compares against
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -83,6 +87,7 @@ tasks.shadowJar {
 
 tasks.named<Jar>("sourcesJar") {
     from(project(":common").extensions.getByType<SourceSetContainer>().named("main").map { it.allSource })
+    from(project(":paper-internals").extensions.getByType<SourceSetContainer>().named("main").map { it.allSource })
 }
 
 tasks.test {

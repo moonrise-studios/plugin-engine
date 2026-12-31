@@ -1,6 +1,7 @@
 package gg.moonrise.engine.bungeecord.command;
 
 import gg.moonrise.engine.bungeecord.BungeePlugin;
+import gg.moonrise.engine.commands.bungee.BungeeCommandManager;
 import gg.moonrise.engine.command.CloudArgument;
 import gg.moonrise.moss.spring.Enableable;
 import gg.moonrise.moss.spring.SpringComponent;
@@ -9,7 +10,6 @@ import lombok.extern.slf4j.Slf4j;
 import net.md_5.bungee.api.CommandSender;
 import org.incendo.cloud.SenderMapper;
 import org.incendo.cloud.annotations.AnnotationParser;
-import org.incendo.cloud.bungee.BungeeCommandManager;
 import org.incendo.cloud.execution.ExecutionCoordinator;
 import org.incendo.cloud.parser.ParserDescriptor;
 import org.incendo.cloud.parser.ParserRegistry;

@@ -14,17 +14,18 @@ Organization: https://github.com/moonrise-studios
 | Module | Artifact | Purpose |
 | --- | --- | --- |
 | common | `gg.moonrise.engine:plugin-engine-common` | Platform-agnostic APIs and helpers (configuration, messages, command abstractions, utilities). |
-| paper | `gg.moonrise.engine:plugin-engine-paper` | Paper-specific implementations (plugin base class, schedulers, command registration, GUI framework, dialogs and themed dialog menus, universal toasts, item builder, jobs). |
-| bungeecord | `gg.moonrise.engine:plugin-engine-bungeecord` | BungeeCord-specific implementations (plugin base class, listener registration, Cloud command registration). |
-| velocity | `gg.moonrise.engine:plugin-engine-velocity` | Velocity-specific implementations (plugin base class, lifecycle integration, audiences, Cloud command registration). |
+| paper | `gg.moonrise.engine:plugin-engine-paper` | Paper-specific implementations (plugin base class, schedulers, command manager and registration, GUI framework, dialogs and themed dialog menus, universal toasts, item builder, jobs). |
+| bungeecord | `gg.moonrise.engine:plugin-engine-bungeecord` | BungeeCord-specific implementations (plugin base class, listener registration, command manager and registration). |
+| velocity | `gg.moonrise.engine:plugin-engine-velocity` | Velocity-specific implementations (plugin base class, lifecycle integration, audiences, command manager and registration). |
 
 ## Compatibility
 
 - Java 21
 - Paper API `1.21.8-R0.1-SNAPSHOT` (for the `paper` module)
-- Paper 26.2 and 26.3 command registration through Cloud Paper `2.0.1`
+- Commands on Paper `1.21.8` and newer through the [command managers](#command-managers) in this library, on top of
+  `cloud-core` `2.1.0`, `cloud-annotations` `2.1.0` and `cloud-brigadier` `2.0.1`. Spigot is not supported.
 - BungeeCord API `1.21-R0.5-SNAPSHOT` (for the `bungeecord` module)
-- Velocity API `3.4.0-SNAPSHOT` and Cloud Velocity `2.0.0-beta.10` (for the `velocity` module)
+- Velocity API `3.4.0-SNAPSHOT` (for the `velocity` module)
 - Optional PacketEvents `2.12.x` (Java Edition toasts)
 - Optional Geyser API `2.11.3-SNAPSHOT` or newer (native Bedrock toasts). `2.11.3` is currently a snapshot API line,
   shipped in Geyser builds from 2026-09-15 onward (the Minecraft Bedrock 26.50 support build). Older Geyser builds have
@@ -135,8 +136,8 @@ dependencies {
     implementation("gg.moonrise.engine:plugin-engine-velocity:1.10.2")
     implementation("gg.moonrise.moss:moss-velocity:1.2.3")
     implementation("org.springframework:spring-context:6.2.13")
-    implementation("org.incendo:cloud-annotations:2.0.0")
-    implementation("org.incendo:cloud-velocity:2.0.0-beta.10")
+    implementation("org.incendo:cloud-annotations:2.1.0")
+    implementation("org.incendo:cloud-brigadier:2.0.1")
     compileOnly("com.velocitypowered:velocity-api:3.4.0-SNAPSHOT")
     annotationProcessor("com.velocitypowered:velocity-api:3.4.0-SNAPSHOT")
 }
@@ -184,7 +185,7 @@ public final class ExamplePluginLoader extends PaperPluginLoader {
     public List<String> libraries() {
         return List.of(
                 "com.example:example-lib:1.2.3",
-                "org.incendo:cloud-paper:2.0.1"
+                "org.springframework:spring-context:6.2.14"
         );
     }
 }
@@ -192,14 +193,14 @@ public final class ExamplePluginLoader extends PaperPluginLoader {
 
 A library with the same `groupId:artifactId` as one the engine resolves by default (Spring, Jakarta
 annotations, configlib, Moss, Cloud) replaces that default, so a plugin can pin a newer version, such as
-`cloud-paper` above, without both versions being resolved. `addLibraries(MavenLibraryResolver)` still runs
+`spring-context` above, without both versions being resolved. `addLibraries(MavenLibraryResolver)` still runs
 after these for dependencies that need a custom `Dependency`.
 
 ## Commands
 
 Each command registry must be a bean for annotated commands to register. When the registry is outside the component scan, register it once in `loadInitialComponents()` after the superclass call. Use `PaperCommandRegistry`, `BungeeCordCommandRegistry`, or `VelocityCommandRegistry` for your platform.
 
-`PaperCommandRegistry` reads Cloud annotations from Spring beans implementing `PaperCommand` and registers `CloudArgument` parser beans.
+`PaperCommandRegistry` reads command annotations from Spring beans implementing `PaperCommand` and registers `CloudArgument` parser beans.
 
 ```java
 package com.example.command;
@@ -221,7 +222,7 @@ public final class ExampleCommand implements PaperCommand {
 }
 ```
 
-`bungeecord` includes `BungeeCordCommandRegistry`, which uses the same Cloud annotations flow for Spring beans implementing `BungeeCordCommand` and shared `CloudArgument` parsers.
+`bungeecord` includes `BungeeCordCommandRegistry`, which uses the same annotations flow for Spring beans implementing `BungeeCordCommand` and shared `CloudArgument` parsers.
 
 ```java
 package com.example.command;
@@ -264,6 +265,53 @@ public final class ExampleVelocityCommand implements VelocityCommand {
     }
 }
 ```
+
+### Command managers
+
+The registries use the command managers in `gg.moonrise.engine.commands`. They replace the platform half of
+[Cloud](https://github.com/Incendo/cloud) (`cloud-paper`, `cloud-bukkit`, `cloud-velocity`, `cloud-bungee`) and keep
+using its platform-neutral half (`cloud-core`, `cloud-annotations`, `cloud-brigadier`). Command builders, annotations,
+parsers, suggestions, permissions and exception handling therefore work exactly as documented for Cloud.
+
+The managers also work without Spring or the engine's plugin base classes:
+
+```java
+PaperCommandManager<CommandSourceStack> manager = PaperCommandManager.builder()
+        .executionCoordinator(ExecutionCoordinator.asyncCoordinator())
+        .buildOnEnable(plugin);
+
+new AnnotationParser<>(manager, CommandSourceStack.class).parse(new ExampleCommand());
+```
+
+`buildBootstrapped(context)` creates the Paper manager in a `PluginBootstrap`. `VelocityCommandManager` and
+`BungeeCommandManager` keep Cloud's constructors.
+
+On Paper, argument types come from Paper's `ArgumentTypes` API instead of server internals found through reflection.
+Three small internals without an API remain, isolated in the `paper-internals` module: letting senders without
+`minecraft.command.selector` use selectors in commands they may run, and adding or removing commands after startup.
+If a Paper version changes one of them, only that feature is affected: selectors then need the permission, or the late
+change fails with an error.
+
+#### Migrating from Cloud
+
+1. Remove `cloud-paper`, `cloud-bukkit`, `cloud-velocity` and `cloud-bungee`. Keep or add `cloud-annotations`, and
+   `cloud-brigadier` on Paper and Velocity. `PaperPluginLoader` already resolves them; it no longer resolves
+   `cloud-paper`, so a plugin that still imports it must migrate or list it in `libraries()`.
+2. Rename the packages. Annotated methods and command builders need no other change:
+
+   ```shell
+   grep -rlE 'org\.incendo\.cloud\.(paper|bukkit|velocity|bungee)' src | xargs sed -i -E \
+     's/org\.incendo\.cloud\.(paper|bukkit|velocity|bungee)\b/gg.moonrise.engine.commands.\1/g; s/\bCloudBukkitCapabilities\b/BukkitCapabilities/g; s/\bCloudInjectionModule\b/CommandInjectionModule/g'
+   ```
+
+Differences from Cloud:
+
+- `LegacyPaperCommandManager`, `BukkitCommandManager`, Commodore support and the suggestion listeners are gone. Use
+  `PaperCommandManager`, whose base sender is `CommandSourceStack`. A manager typed on `CommandSender` needs a
+  `SenderMapper`, or `PaperSimpleSenderMapper`.
+- A subcommand added to an existing root after startup (with `ManagerSetting.ALLOW_UNSAFE_REGISTRATION`) works
+  immediately.
+- `ProtoItemStack#createItemStack` reports an oversized stack with its own message instead of Minecraft's.
 
 ## Scheduling and jobs
 

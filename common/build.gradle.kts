@@ -15,8 +15,8 @@ repositories {
 
 dependencies {
     // Cloud Command Framework
-    compileOnly("org.incendo:cloud-annotations:2.0.0")
-    compileOnly("org.incendo:cloud-core:2.0.0")
+    compileOnly("org.incendo:cloud-annotations:2.1.0")
+    compileOnly("org.incendo:cloud-core:2.1.0")
 
     // Moss
     compileOnly("gg.moonrise.moss:moss-common:1.2.3")

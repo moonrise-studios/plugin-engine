@@ -21,8 +21,7 @@ dependencies {
     compileOnly("net.md-5:bungeecord-api:1.21-R0.5-SNAPSHOT")
 
     // Cloud Command Framework
-    compileOnly("org.incendo:cloud-annotations:2.0.0")
-    compileOnly("org.incendo:cloud-bungee:2.0.0-beta.10")
+    compileOnly("org.incendo:cloud-annotations:2.1.0")
 
     // Moss
     compileOnly("gg.moonrise.moss:moss-common:1.2.3")

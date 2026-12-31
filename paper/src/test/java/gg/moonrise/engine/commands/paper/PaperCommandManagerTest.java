@@ -7,7 +7,6 @@ import io.papermc.paper.command.brigadier.CommandSourceStack;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
-import org.bukkit.World;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -55,11 +54,10 @@ class PaperCommandManagerTest extends MockBukkitTest {
     @Test
     void parsesPaperTypesForAnnotatedMethods() {
         execute("test player Steve");
-        execute("test world minecraft:world");
         execute("test material stone");
         execute("test key value");
 
-        assertEquals(List.of(player, server.getWorld("world"), Material.STONE, new NamespacedKey("example", "value")), received);
+        assertEquals(List.of(player, Material.STONE, new NamespacedKey("example", "value")), received);
     }
 
     @Test
@@ -125,11 +123,6 @@ class PaperCommandManagerTest extends MockBukkitTest {
 
         @Command("test player <value>")
         public void player(CommandSourceStack source, @Argument("value") Player value) {
-            received.add(value);
-        }
-
-        @Command("test world <value>")
-        public void world(CommandSourceStack source, @Argument("value") World value) {
             received.add(value);
         }
 

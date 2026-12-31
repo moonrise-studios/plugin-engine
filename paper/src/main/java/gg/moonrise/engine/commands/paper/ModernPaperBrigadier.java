@@ -36,6 +36,7 @@ import io.papermc.paper.plugin.lifecycle.event.registrar.ReloadableRegistrarEven
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -62,7 +63,8 @@ final class ModernPaperBrigadier<C> implements CommandRegistrationHandler<C>, Br
     private final Runnable lockRegistration;
     private final PluginMetaHolder metaHolder;
     private final CloudBrigadierManager<C, CommandSourceStack> brigadierManager;
-    private final Map<String, Set<String>> aliases = new ConcurrentHashMap<>();
+    // Nodes this manager registered, by root name and then by label
+    private final Map<String, Map<String, com.mojang.brigadier.tree.CommandNode<CommandSourceStack>>> registeredNodes = new ConcurrentHashMap<>();
     private final Set<Command<C>> registeredCommands = new HashSet<>();
     private volatile @Nullable Commands commands;
 
@@ -95,7 +97,7 @@ final class ModernPaperBrigadier<C> implements CommandRegistrationHandler<C>, Br
         final Commands commands = event.registrar();
         this.commands = commands;
 
-        this.aliases.clear();
+        this.registeredNodes.clear();
         for (final CommandNode<C> rootNode : this.manager.commandTree().rootNodes()) {
             this.registerCommand(commands, rootNode);
         }
@@ -109,7 +111,12 @@ final class ModernPaperBrigadier<C> implements CommandRegistrationHandler<C>, Br
             new ArrayList<>(rootNode.component().alternativeAliases()),
             new HashSet<>(Collections.singletonList(CommandRegistrationFlag.FLATTEN_ALIASES))
         );
-        this.aliases.put(rootNode.component().name(), registered);
+        final RootCommandNode<CommandSourceStack> root = commands.getDispatcher().getRoot();
+        final Map<String, com.mojang.brigadier.tree.CommandNode<CommandSourceStack>> nodes = new HashMap<>();
+        for (final String label : registered) {
+            nodes.put(label, root.getChild(label));
+        }
+        this.registeredNodes.put(rootNode.component().name(), nodes);
     }
 
     private LiteralCommandNode<CommandSourceStack> createRootNode(final CommandNode<C> rootNode, final String label) {
@@ -170,13 +177,17 @@ final class ModernPaperBrigadier<C> implements CommandRegistrationHandler<C>, Br
         // so a root that is already registered has to be registered again.
         final String label = command.rootComponent().name();
         this.modifyRegistered(commands, () -> {
-            this.removeNodes(commands, this.aliases.getOrDefault(label, Set.of()));
+            final Map<String, com.mojang.brigadier.tree.CommandNode<CommandSourceStack>> previous =
+                this.registeredNodes.getOrDefault(label, Map.of());
+            final Map<String, com.mojang.brigadier.tree.CommandNode<CommandSourceStack>> foreign =
+                this.removeOwnNodes(commands, previous);
             this.registerCommand(commands, this.manager.commandTree().getNamedNode(label));
+            this.restoreNodes(commands, foreign);
         });
 
         this.resendCommands();
 
-        final @Nullable Set<String> registered = this.aliases.get(label);
+        final @Nullable Map<String, ?> registered = this.registeredNodes.get(label);
 
         boolean ret = registered != null && !registered.isEmpty();
         if (!ret) {
@@ -186,20 +197,57 @@ final class ModernPaperBrigadier<C> implements CommandRegistrationHandler<C>, Br
     }
 
     private void unregisterRoot(final Commands commands, final String label) {
-        final @Nullable Set<String> removed = this.aliases.remove(label);
+        final @Nullable Map<String, com.mojang.brigadier.tree.CommandNode<CommandSourceStack>> removed =
+            this.registeredNodes.remove(label);
         if (removed == null || removed.isEmpty()) {
             return;
         }
         this.registeredCommands.removeIf(command -> command.rootComponent().name().equals(label));
 
-        this.modifyRegistered(commands, () -> this.removeNodes(commands, removed));
+        this.modifyRegistered(commands, () -> this.removeOwnNodes(commands, removed));
     }
 
-    private void removeNodes(final Commands commands, final Set<String> labels) {
+    /**
+     * Removes registered nodes, except where another plugin or a server alias has taken over the label since.
+     *
+     * @param commands registrar
+     * @param nodes    nodes registered by this manager, by label
+     * @return nodes of others that now hold one of the labels
+     */
+    private Map<String, com.mojang.brigadier.tree.CommandNode<CommandSourceStack>> removeOwnNodes(
+        final Commands commands,
+        final Map<String, com.mojang.brigadier.tree.CommandNode<CommandSourceStack>> nodes
+    ) {
         final RootCommandNode<CommandSourceStack> root = commands.getDispatcher().getRoot();
-        for (final String label : labels) {
-            PaperInternals.removeCommand(root, label);
-        }
+        final Map<String, com.mojang.brigadier.tree.CommandNode<CommandSourceStack>> foreign = new HashMap<>();
+        nodes.forEach((label, node) -> {
+            final com.mojang.brigadier.tree.@Nullable CommandNode<CommandSourceStack> current = root.getChild(label);
+            if (current == node) {
+                PaperInternals.removeCommand(root, label);
+            } else if (current != null) {
+                foreign.put(label, current);
+            }
+        });
+        return foreign;
+    }
+
+    /**
+     * Gives labels back to their owners after a registration, which always takes over the main label.
+     *
+     * @param commands registrar
+     * @param nodes    nodes of others, by label
+     */
+    private void restoreNodes(
+        final Commands commands,
+        final Map<String, com.mojang.brigadier.tree.CommandNode<CommandSourceStack>> nodes
+    ) {
+        final RootCommandNode<CommandSourceStack> root = commands.getDispatcher().getRoot();
+        nodes.forEach((label, node) -> {
+            if (root.getChild(label) != node) {
+                PaperInternals.removeCommand(root, label);
+                root.addChild(node);
+            }
+        });
     }
 
     @Override
